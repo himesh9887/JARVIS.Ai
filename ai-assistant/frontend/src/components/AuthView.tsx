@@ -3,9 +3,21 @@ import { Sparkles, Loader2 } from 'lucide-react';
 import { api } from '../services/api';
 import type { User } from '../types';
 
-export default function AuthView({ onAuth }: { onAuth: (user: User, isSuperAdminPortal?: boolean) => void }) {
+export default function AuthView({
+  onAuth,
+  forceSuperAdmin = false,
+  onBackToUser,
+}: {
+  onAuth: (user: User, isSuperAdminPortal?: boolean) => void;
+  forceSuperAdmin?: boolean;
+  onBackToUser?: () => void;
+}) {
   const [mode, setMode] = useState<'login' | 'register' | 'superadmin'>(() =>
-    typeof window !== 'undefined' && window.location.hash === '#superadmin' ? 'superadmin' : 'register'
+    forceSuperAdmin ||
+    (typeof window !== 'undefined' &&
+      (window.location.hash === '#superadmin' || /\/superadmin\/?$/i.test(window.location.pathname)))
+      ? 'superadmin'
+      : 'register'
   );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -123,7 +135,16 @@ export default function AuthView({ onAuth }: { onAuth: (user: User, isSuperAdmin
         <div className="mt-5 flex items-center justify-between text-[11px] text-zinc-500">
           <span>Persistent secure session</span>
           {mode === 'superadmin' ? (
-            <button type="button" onClick={() => { setMode('login'); setError(''); window.location.hash = ''; }} className="text-cyan-400 hover:underline">
+            <button
+              type="button"
+              onClick={() => {
+                if (onBackToUser) { onBackToUser(); return; }
+                setMode('login');
+                setError('');
+                window.history.replaceState(null, '', '/');
+              }}
+              className="text-cyan-400 hover:underline"
+            >
               ← User Login
             </button>
           ) : (

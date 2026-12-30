@@ -213,7 +213,12 @@ export default function AdminView() {
                   <tr key={u.id} className="border-b border-zinc-800/50 last:border-0">
                     <td className="p-3 font-medium">
                       <div>{u.display_name}</div>
-                      <div className="text-[10px] text-zinc-500 font-mono">{u.conversation_count ?? 0} chats · {u.request_count ?? 0} reqs</div>
+                      <div className="text-[10px] text-zinc-500 font-mono">
+                        {u.conversation_count ?? 0} chats · {u.jarvis_runs ?? 0} JARVIS · {u.request_count ?? 0} reqs
+                      </div>
+                      {u.last_active && (
+                        <div className="text-[10px] text-emerald-400/80 font-mono">Last: {String(u.last_active).slice(0, 16).replace('T', ' ')}</div>
+                      )}
                     </td>
                     <td className="p-3 text-zinc-400 font-mono">
                       <div>{u.email}</div>

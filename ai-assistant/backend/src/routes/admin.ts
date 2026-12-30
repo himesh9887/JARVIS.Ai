@@ -62,7 +62,9 @@ adminRouter.get('/users', (req, res) => {
   const baseSql = `
     SELECT u.id, u.email, u.display_name, u.phone, u.role, u.plan, u.is_blocked, u.chat_enabled, u.access_json, u.created_at,
            (SELECT COUNT(*) FROM conversations c WHERE c.user_id = u.id) AS conversation_count,
-           (SELECT COUNT(*) FROM model_usage m WHERE m.user_id = u.id) AS request_count
+           (SELECT COUNT(*) FROM model_usage m WHERE m.user_id = u.id) AS request_count,
+           (SELECT COUNT(*) FROM jarvis_agent_runs jr WHERE jr.user_id = u.id) AS jarvis_runs,
+           (SELECT MAX(created_at) FROM model_usage m WHERE m.user_id = u.id) AS last_active
     FROM users u
   `;
   const rows = q

@@ -32,9 +32,11 @@ const SUGGESTED_PROMPTS = [
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [superAdminPortal, setSuperAdminPortal] = useState<boolean>(() =>
-    typeof window !== 'undefined' && window.location.hash === '#superadmin'
-  );
+  const isSuperAdminUrl = () =>
+    typeof window !== 'undefined' &&
+    (window.location.hash === '#superadmin' || /\/superadmin\/?$/i.test(window.location.pathname));
+
+  const [superAdminPortal, setSuperAdminPortal] = useState<boolean>(isSuperAdminUrl);
   const [profile, setProfile] = useState<UserProfile>({});
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
@@ -628,7 +630,24 @@ export default function App() {
   );
 
   // Separate dedicated Super Admin Control Center (never mixed into normal user dashboard!)
-  if (superAdminPortal && (user.role === 'superadmin' || user.role === 'admin')) {
+  if (superAdminPortal) {
+    if (user.role !== 'superadmin' && user.role !== 'admin') {
+      return (
+        <AuthView
+          forceSuperAdmin
+          onBackToUser={() => {
+            setSuperAdminPortal(false);
+            if (typeof window !== 'undefined') {
+              window.history.replaceState(null, '', '/');
+            }
+          }}
+          onAuth={(u, isSA) => {
+            setUser(u);
+            setSuperAdminPortal(Boolean(isSA));
+          }}
+        />
+      );
+    }
     return (
       <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100">
         <header className="h-14 shrink-0 flex items-center justify-between px-4 md:px-6 border-b border-zinc-800 bg-zinc-950/90">
@@ -638,13 +657,21 @@ export default function App() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => { setSuperAdminPortal(false); window.location.hash = ''; }}
+              onClick={() => {
+                setSuperAdminPortal(false);
+                if (typeof window !== 'undefined') window.history.replaceState(null, '', '/');
+              }}
               className="rounded-xl border border-zinc-700 hover:bg-zinc-800 px-3 py-1.5 text-xs"
             >
               Open User Dashboard
             </button>
             <button
-              onClick={async () => { await api.logout(); setUser(null); setSuperAdminPortal(false); window.location.hash = ''; }}
+              onClick={async () => {
+                await api.logout();
+                setUser(null);
+                setSuperAdminPortal(false);
+                if (typeof window !== 'undefined') window.history.replaceState(null, '', '/');
+              }}
               className="rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 px-3 py-1.5 text-xs"
             >
               Sign Out
