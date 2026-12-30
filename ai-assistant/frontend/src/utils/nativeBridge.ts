@@ -48,6 +48,9 @@ export interface AuraAndroidBridgeInterface {
   stopUrgentGuardService?: () => boolean;
   isUrgentGuardRunning?: () => boolean;
   triggerTestUrgentRing?: (senderName: string, message: string) => boolean;
+  playBackgroundMedia?: (embedUrl: string, title: string, channel: string) => boolean;
+  stopBackgroundMedia?: () => boolean;
+  requestIgnoreBatteryOptimizations?: () => boolean;
 }
 
 declare global {

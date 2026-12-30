@@ -851,8 +851,18 @@ export default function App() {
               setWakeWordPhrase(phrase);
             }}
             onNavigate={setView}
-            onPlayMedia={(m) => { setBgMedia(m); setShowBgVideo(Boolean(m.showVideo)); }}
-            onStopMedia={() => { setBgMedia(null); setShowBgVideo(false); }}
+            onPlayMedia={(m) => {
+              setBgMedia(m);
+              setShowBgVideo(Boolean(m.showVideo));
+              if (!m.showVideo) {
+                try { (window as any).AuraAndroidBridge?.playBackgroundMedia?.(m.embedUrl, m.title, m.channel); } catch {}
+              }
+            }}
+            onStopMedia={() => {
+              setBgMedia(null);
+              setShowBgVideo(false);
+              try { (window as any).AuraAndroidBridge?.stopBackgroundMedia?.(); } catch {}
+            }}
             onListeningChange={setJarvisMicBusy}
             screenCtrl={{
               sharing: screenSharing,
@@ -1249,24 +1259,30 @@ export default function App() {
                   ↗
                 </a>
                 <button
-                  onClick={() => { setBgMedia(null); setShowBgVideo(false); }}
+                  onClick={() => {
+                    setBgMedia(null);
+                    setShowBgVideo(false);
+                    try { (window as any).AuraAndroidBridge?.stopBackgroundMedia?.(); } catch {}
+                  }}
                   className="rounded-lg bg-red-500/90 hover:bg-red-400 text-white px-2 py-1 text-[10px] font-semibold"
                 >
                   Stop
                 </button>
               </div>
             </div>
-            {/* Always mounted inside App.tsx so audio NEVER stops across tab/page switches */}
-            <div className={showBgVideo ? 'mt-2.5 rounded-xl overflow-hidden border border-white/10' : 'pointer-events-none fixed bottom-0 right-0 w-[200px] h-[112px] opacity-[0.01] -z-10'}>
-              <iframe
-                key={bgMedia.videoId}
-                src={bgMedia.embedUrl}
-                title={bgMedia.title}
-                allow="autoplay; encrypted-media; picture-in-picture"
-                allowFullScreen
-                className={showBgVideo ? 'w-full h-48' : 'w-[200px] h-[112px]'}
-              />
-            </div>
+            {/* Always mounted inside App.tsx on web/video mode; on Android Companion audio runs in JarvisMediaService so it survives swiping app from Recents */}
+            {(showBgVideo || !(window as any).AuraAndroidBridge?.playBackgroundMedia) && (
+              <div className={showBgVideo ? 'mt-2.5 rounded-xl overflow-hidden border border-white/10' : 'pointer-events-none fixed bottom-0 right-0 w-[200px] h-[112px] opacity-[0.01] -z-10'}>
+                <iframe
+                  key={bgMedia.videoId}
+                  src={bgMedia.embedUrl}
+                  title={bgMedia.title}
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  allowFullScreen
+                  className={showBgVideo ? 'w-full h-48' : 'w-[200px] h-[112px]'}
+                />
+              </div>
+            )}
           </div>
         )}
       </main>

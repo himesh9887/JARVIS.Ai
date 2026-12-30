@@ -465,7 +465,7 @@ export default function JarvisMobileOperatorPanel({
               onClick={() => {
                 if (window.AuraAndroidBridge?.startUrgentGuardService) {
                   window.AuraAndroidBridge.startUrgentGuardService();
-                  setPermNotice('Lock-Screen Urgent Guard background service chalu ho gayi hai!');
+                  setPermNotice('Lock-Screen Urgent Guard background service chalu ho gayi hai! Recents se hatane par bhi chalti rahegi.');
                 } else {
                   setPermNotice('Lock-Screen background ring ke liye Android Companion App (APK) install karke Notification Access allow karein.');
                 }
@@ -473,6 +473,29 @@ export default function JarvisMobileOperatorPanel({
               className="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 px-2.5 py-1.5 font-semibold text-emerald-200"
             >
               Start Guard
+            </button>
+            <button
+              onClick={() => {
+                if (window.AuraAndroidBridge?.stopUrgentGuardService) {
+                  window.AuraAndroidBridge.stopUrgentGuardService();
+                  setPermNotice('Background Urgent Guard band kar diya gaya hai.');
+                }
+              }}
+              className="rounded-lg bg-slate-700/60 hover:bg-slate-600/70 border border-white/15 px-2.5 py-1.5 font-semibold text-slate-200"
+            >
+              Stop Guard
+            </button>
+            <button
+              onClick={() => {
+                if (window.AuraAndroidBridge?.requestIgnoreBatteryOptimizations) {
+                  window.AuraAndroidBridge.requestIgnoreBatteryOptimizations();
+                } else {
+                  setPermNotice('Android Companion App mein Battery Optimization "Unrestricted" set karne ka option khulega.');
+                }
+              }}
+              className="rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 px-2.5 py-1.5 font-semibold text-cyan-200"
+            >
+              Always-On Battery
             </button>
             <button
               onClick={() => {

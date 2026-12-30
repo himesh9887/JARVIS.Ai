@@ -376,5 +376,45 @@ class MainActivity : AppCompatActivity() {
             }
             return true
         }
+
+        @JavascriptInterface
+        fun playBackgroundMedia(embedUrl: String, title: String, channel: String): Boolean {
+            val svc = Intent(ctx, JarvisMediaService::class.java).apply {
+                action = JarvisMediaService.ACTION_PLAY
+                putExtra(JarvisMediaService.EXTRA_EMBED_URL, embedUrl)
+                putExtra(JarvisMediaService.EXTRA_TITLE, title)
+                putExtra(JarvisMediaService.EXTRA_CHANNEL, channel)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(svc)
+            } else {
+                ctx.startService(svc)
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun stopBackgroundMedia(): Boolean {
+            val svc = Intent(ctx, JarvisMediaService::class.java).apply {
+                action = JarvisMediaService.ACTION_STOP
+            }
+            ctx.startService(svc)
+            return true
+        }
+
+        @JavascriptInterface
+        fun requestIgnoreBatteryOptimizations(): Boolean {
+            return try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(intent)
+                true
+            } catch (_: Exception) {
+                openAppSettings()
+                false
+            }
+        }
     }
 }
