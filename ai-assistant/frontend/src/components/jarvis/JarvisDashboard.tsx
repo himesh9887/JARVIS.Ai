@@ -672,7 +672,7 @@ export default function JarvisDashboard({
 
   return (
     <div
-      className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#06090f] text-slate-100"
+      className="flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full overflow-hidden bg-[#06090f] text-slate-100"
       style={{
         backgroundImage:
           'radial-gradient(ellipse 60% 42% at 68% -12%, rgba(34,211,238,0.13), transparent), radial-gradient(ellipse 48% 35% at 10% 108%, rgba(99,102,241,0.10), transparent), linear-gradient(rgba(148,163,184,0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.025) 1px, transparent 1px)',
@@ -755,11 +755,11 @@ export default function JarvisDashboard({
 
       {/* ==================== COMMAND CENTER ==================== */}
       {tab === 'command' && (
-        <div className="flex-1 min-h-0 grid lg:grid-cols-12 overflow-hidden">
+        <div className="flex-1 min-h-0 min-w-0 w-full grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Main Column */}
-          <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0">
-            <div className="flex-1 overflow-y-auto px-4 md:px-7 py-5">
-              <div className="max-w-4xl mx-auto space-y-5">
+          <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0 min-w-0 w-full">
+            <div className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 px-3 sm:px-4 md:px-7 py-4 sm:py-5">
+              <div className="max-w-4xl w-full min-w-0 mx-auto space-y-5">
                 {/* Symmetrical Premium Glass Hero Card */}
                 <div className="aura-fade-up relative overflow-hidden rounded-3xl border border-white/[0.09] bg-gradient-to-br from-[#101829]/90 via-[#0d1422]/85 to-[#0b101d]/90 p-5 md:p-6 shadow-2xl shadow-black/35">
                   <div className="pointer-events-none absolute -top-20 -right-20 w-64 h-64 rounded-full bg-cyan-500/10 blur-3xl" />

@@ -171,15 +171,30 @@ export default function App() {
   useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark'); }, [theme]);
 
   useEffect(() => {
-    api.me()
-      .then((r) => {
+    const checkAuth = async () => {
+      try {
+        const r = await api.me();
         setUser(r.user);
         setProfile(r.profile || {});
         if (r.profile?.theme) setTheme(r.profile.theme);
         if (r.profile?.default_personality) setSelectedPersonality(r.profile.default_personality);
-      })
-      .catch(() => {})
-      .finally(() => setAuthReady(true));
+      } catch (err: any) {
+        // Retry once after 2.5s if server was waking up from cold start (not explicit 401)
+        if (!/401|Authentication required/i.test(err?.message || '')) {
+          await new Promise((res) => setTimeout(res, 2500));
+          try {
+            const r2 = await api.me();
+            setUser(r2.user);
+            setProfile(r2.profile || {});
+            if (r2.profile?.theme) setTheme(r2.profile.theme);
+            if (r2.profile?.default_personality) setSelectedPersonality(r2.profile.default_personality);
+          } catch { /* stay signed out only if still failing */ }
+        }
+      } finally {
+        setAuthReady(true);
+      }
+    };
+    void checkAuth();
   }, []);
 
   useEffect(() => {
@@ -675,7 +690,7 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col min-w-0 h-full">
+      <main className="flex-1 flex flex-col min-w-0 w-full max-w-full h-full overflow-x-hidden">
         <header className={`h-14 shrink-0 flex items-center justify-between gap-2 px-4 border-b ${dark ? 'border-zinc-800/80 bg-zinc-950/80' : 'border-zinc-200 bg-white/80'} backdrop-blur`}>
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
             <button onClick={() => setSidebarOpen(true)} className="md:hidden shrink-0 p-1.5 rounded-lg hover:bg-zinc-800/30"><Menu className="w-5 h-5" /></button>
