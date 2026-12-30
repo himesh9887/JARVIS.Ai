@@ -982,7 +982,7 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
         }
         const r = await callDesktopAgent(userId, '/system/power', {
           method: 'POST',
-          permissionKey: 'openApps',
+          userConsentHeader: true,
           body: { action: powerReq.action, confirmed: true, delaySeconds },
           timeoutMs: 10000,
         });
@@ -1191,7 +1191,7 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       const delaySeconds = 30;
       const pRes = await callDesktopAgent(userId, '/system/power', {
         method: 'POST',
-        permissionKey: 'openApps',
+        userConsentHeader: true,
         body: { action: powerReq.action, confirmed: true, delaySeconds },
         timeoutMs: 10000,
       });
