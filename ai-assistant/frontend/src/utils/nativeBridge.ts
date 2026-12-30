@@ -27,6 +27,8 @@ export interface AuraAndroidBridgeInterface {
   getPlatformVersion?: () => string;
   checkPermission?: (perm: string) => string; // 'granted' | 'denied' | 'not_requested' | 'restricted'
   requestPermission?: (perm: string) => void;
+  requestAllPermissions?: () => void;
+  getAllContactsJson?: () => string;
   openAppSettings?: () => void;
   isPackageInstalled?: (pkg: string) => boolean;
   openApp?: (pkg: string) => boolean;
@@ -169,6 +171,42 @@ export async function requestMobilePermission(key: MobilePermKey): Promise<{ sta
     const denied = /denied|notallowed|permission/i.test(err?.name || err?.message || '');
     return { status: denied ? 'denied' : 'not_requested', message: err?.message || 'Permission request cancelled or denied.' };
   }
+}
+
+export async function requestAllMobilePermissions(): Promise<string> {
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  if (bridge?.requestAllPermissions) {
+    bridge.requestAllPermissions();
+    return 'Android permission prompt opened for all permissions at once.';
+  }
+  const results: string[] = [];
+  for (const key of ['microphone', 'camera', 'location', 'notifications'] as MobilePermKey[]) {
+    const r = await requestMobilePermission(key);
+    results.push(`${key}: ${r.status}`);
+  }
+  return results.join(' · ');
+}
+
+export async function importBulkContacts(): Promise<Array<{ name: string; phone: string }>> {
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  if (bridge?.getAllContactsJson) {
+    try {
+      const parsed = JSON.parse(bridge.getAllContactsJson() || '[]');
+      if (Array.isArray(parsed)) return parsed;
+    } catch { /* ignore */ }
+  }
+  if ('contacts' in navigator && 'select' in (navigator as any).contacts) {
+    const picked = await (navigator as any).contacts.select(['name', 'tel'], { multiple: true });
+    const out: Array<{ name: string; phone: string }> = [];
+    for (const c of picked || []) {
+      const name = String(c?.name?.[0] || '').trim();
+      for (const t of c?.tel || []) {
+        out.push({ name, phone: String(t) });
+      }
+    }
+    return out;
+  }
+  throw new Error('Bulk contact import requires Android Chrome (Select All in picker) or the Android Companion App.');
 }
 
 export function openNativeSettings(target = 'app') {

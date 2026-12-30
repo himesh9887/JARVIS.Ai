@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.provider.AlarmClock
+import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.JavascriptInterface
@@ -32,6 +33,14 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { _ ->
         // Notify web UI so Permission Center updates immediately with real OS status
+        webView.post {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('visibilitychange'));", null)
+        }
+    }
+
+    private val multiPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
         webView.post {
             webView.evaluateJavascript("window.dispatchEvent(new Event('visibilitychange'));", null)
         }
@@ -94,6 +103,56 @@ class MainActivity : AppCompatActivity() {
         fun requestPermission(key: String) {
             val perm = mapPermKey(key) ?: return
             runOnUiThread { permLauncher.launch(perm) }
+        }
+
+        @JavascriptInterface
+        fun requestAllPermissions() {
+            val list = mutableListOf(
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.CAMERA,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.READ_CALENDAR
+            )
+            if (Build.VERSION.SDK_INT >= 33) {
+                list.add(Manifest.permission.POST_NOTIFICATIONS)
+                list.add(Manifest.permission.READ_MEDIA_IMAGES)
+                list.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            } else {
+                list.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                list.add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            runOnUiThread { multiPermLauncher.launch(list.toTypedArray()) }
+        }
+
+        @JavascriptInterface
+        fun getAllContactsJson(): String {
+            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                return "[]"
+            }
+            val arr = org.json.JSONArray()
+            val cursor = ctx.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null, null, null
+            )
+            cursor?.use {
+                val nameIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (it.moveToNext() && arr.length() < 1000) {
+                    val name = if (nameIdx >= 0) it.getString(nameIdx) ?: "" else ""
+                    val num = if (numIdx >= 0) it.getString(numIdx) ?: "" else ""
+                    if (num.isNotBlank()) {
+                        arr.put(JSONObject().put("name", name).put("phone", num))
+                    }
+                }
+            }
+            return arr.toString()
         }
 
         @JavascriptInterface

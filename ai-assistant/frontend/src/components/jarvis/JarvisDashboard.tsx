@@ -195,7 +195,7 @@ export default function JarvisDashboard({
       if (prev.length > 1) return prev;
       const recent = fetchedRuns
         .filter((r) => r.status === 'completed' && r.result)
-        .slice(0, 5)
+        .slice(0, 15)
         .reverse();
       if (recent.length === 0) return prev;
       const restored: ChatEntry[] = [];

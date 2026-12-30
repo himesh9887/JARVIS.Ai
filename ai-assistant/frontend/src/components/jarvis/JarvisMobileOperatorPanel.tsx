@@ -8,7 +8,9 @@ import { api } from '../../services/api';
 import {
   checkAllMobilePermissions,
   detectRuntimePlatform,
+  importBulkContacts,
   openNativeSettings,
+  requestAllMobilePermissions,
   requestMobilePermission,
   type MobilePermissionInfo,
 } from '../../utils/nativeBridge';
@@ -168,23 +170,23 @@ export default function JarvisMobileOperatorPanel({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-5 max-w-6xl mx-auto w-full">
+    <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 md:p-6 space-y-4 max-w-6xl mx-auto w-full min-w-0">
       {/* 1. Device Status & Platform Header */}
-      <div className="rounded-2xl border border-white/10 bg-[#0f1624]/90 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="rounded-2xl border border-white/10 bg-[#0f1624]/90 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
+        <div className="min-w-0">
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <Smartphone className="w-4 h-4 text-cyan-400" /> Mobile AI Operator &amp; Permission Center
+            <Smartphone className="w-4 h-4 shrink-0 text-cyan-400" /> <span className="truncate">Mobile AI Operator</span>
           </h3>
           <p className="text-[11px] text-slate-400">
-            Platform: <strong className="text-cyan-300 uppercase">{platform}</strong> · Real OS capability checks (zero simulated permissions)
+            Platform: <strong className="text-cyan-300 uppercase">{platform}</strong> · Real OS capability checks
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-          <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">Battery: {battery ? `${battery.percent}%${battery.charging ? '⚡' : ''}` : 'N/A'}</span>
-          <span className={`px-2.5 py-1 rounded-lg border ${networkInfo.online ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+          <span className="px-2 py-1 rounded-lg bg-white/5 border border-white/10">Battery: {battery ? `${battery.percent}%${battery.charging ? '⚡' : ''}` : 'N/A'}</span>
+          <span className={`px-2 py-1 rounded-lg border ${networkInfo.online ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
             {networkInfo.online ? `Online (${networkInfo.type})` : 'Offline'}
           </span>
-          {storage && <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10"><HardDrive className="w-3 h-3 inline mr-1" />{storage.usedMb}/{storage.quotaMb} MB</span>}
+          {storage && <span className="px-2 py-1 rounded-lg bg-white/5 border border-white/10"><HardDrive className="w-3 h-3 inline mr-1" />{storage.usedMb} MB</span>}
           <button onClick={refreshAll} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20">
             <RefreshCw className="w-3 h-3" /> Refresh
           </button>
@@ -192,21 +194,47 @@ export default function JarvisMobileOperatorPanel({
       </div>
 
       {permNotice && (
-        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2 text-xs text-cyan-100 flex items-center justify-between gap-2">
-          <span>{permNotice}</span>
-          <button onClick={() => setPermNotice('')} className="text-cyan-300 font-bold">×</button>
+        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2 text-xs text-cyan-100 flex items-center justify-between gap-2 min-w-0">
+          <span className="min-w-0 break-words">{permNotice}</span>
+          <button onClick={() => setPermNotice('')} className="text-cyan-300 font-bold shrink-0">×</button>
         </div>
       )}
 
       {/* 2. Mobile Permission Center */}
-      <div className="rounded-2xl border border-white/10 bg-[#0f1624]/85 p-4 space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="rounded-2xl border border-white/10 bg-[#0f1624]/85 p-3.5 sm:p-4 space-y-3 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-xs font-semibold text-white flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" /> Permission Dashboard (Auto-detects Revocations on Resume)
+            <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-400" /> Permission Dashboard
           </h4>
-          <button onClick={() => { if (!openNativeSettings('app')) setPermNotice('Open your browser/device Settings -> Site permissions.'); }} className="text-[11px] text-cyan-300 hover:underline">
-            Open App Settings →
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={async () => {
+                const msg = await requestAllMobilePermissions();
+                setPermNotice(msg);
+                void refreshAll();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-semibold"
+            >
+              Grant All (1-Tap)
+            </button>
+            <button
+              onClick={async () => {
+                try {
+                  const contacts = await importBulkContacts();
+                  const r = await api.jarvisMobileImportContacts(contacts);
+                  setPermNotice(`Imported ${r.imported} contact(s) into JARVIS!`);
+                } catch (e: any) {
+                  setPermNotice(e?.message || 'Bulk contact import failed.');
+                }
+              }}
+              className="px-2.5 py-1 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-[11px] font-semibold"
+            >
+              Import All Contacts
+            </button>
+            <button onClick={() => { if (!openNativeSettings('app')) setPermNotice('Open your browser/device Settings -> Site permissions.'); }} className="text-[11px] text-cyan-300 hover:underline">
+              Settings →
+            </button>
+          </div>
         </div>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {perms.map((p) => (
@@ -283,16 +311,16 @@ export default function JarvisMobileOperatorPanel({
         </div>
 
         {/* Phone & SMS */}
-        <div className="rounded-2xl border border-white/10 bg-[#0f1624]/85 p-4 space-y-2.5 text-xs">
-          <h4 className="font-semibold text-white flex items-center gap-1.5"><Phone className="w-4 h-4 text-cyan-400" /> Phone Dialer &amp; SMS Composer</h4>
-          <div className="flex gap-2">
-            <input value={callPhone} onChange={(e) => setCallPhone(e.target.value)} placeholder="Call number (+91...)" className="flex-1 rounded-xl bg-[#080c14] border border-white/10 px-3 py-2 text-xs" />
-            <button onClick={handleDial} className="rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 font-semibold px-3 py-2">Dial</button>
+        <div className="rounded-2xl border border-white/10 bg-[#0f1624]/85 p-3.5 sm:p-4 space-y-2.5 text-xs min-w-0">
+          <h4 className="font-semibold text-white flex items-center gap-1.5"><Phone className="w-4 h-4 shrink-0 text-cyan-400" /> Phone Dialer &amp; SMS Composer</h4>
+          <div className="flex flex-col sm:flex-row gap-2 min-w-0">
+            <input value={callPhone} onChange={(e) => setCallPhone(e.target.value)} placeholder="Call number (+91...)" className="flex-1 min-w-0 w-full rounded-xl bg-[#080c14] border border-white/10 px-3 py-2 text-xs" />
+            <button onClick={handleDial} className="shrink-0 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 font-semibold px-3 py-2">Dial</button>
           </div>
-          <div className="flex gap-2">
-            <input value={smsPhone} onChange={(e) => setSmsPhone(e.target.value)} placeholder="SMS number" className="w-32 rounded-xl bg-[#080c14] border border-white/10 px-2.5 py-2 text-xs" />
-            <input value={smsBody} onChange={(e) => setSmsBody(e.target.value)} placeholder="SMS draft text..." className="flex-1 rounded-xl bg-[#080c14] border border-white/10 px-2.5 py-2 text-xs" />
-            <button onClick={handleSmsDraft} className="rounded-xl border border-cyan-400/40 text-cyan-200 px-3 py-2 inline-flex items-center gap-1"><MessageSquare className="w-3 h-3" /> SMS</button>
+          <div className="flex flex-col sm:flex-row gap-2 min-w-0">
+            <input value={smsPhone} onChange={(e) => setSmsPhone(e.target.value)} placeholder="SMS number" className="w-full sm:w-32 min-w-0 rounded-xl bg-[#080c14] border border-white/10 px-2.5 py-2 text-xs" />
+            <input value={smsBody} onChange={(e) => setSmsBody(e.target.value)} placeholder="SMS draft text..." className="flex-1 min-w-0 w-full rounded-xl bg-[#080c14] border border-white/10 px-2.5 py-2 text-xs" />
+            <button onClick={handleSmsDraft} className="shrink-0 rounded-xl border border-cyan-400/40 text-cyan-200 px-3 py-2 inline-flex items-center justify-center gap-1"><MessageSquare className="w-3 h-3" /> SMS</button>
           </div>
           <p className="text-[10px] text-slate-400">Always confirms before dialing or opening native SMS composer.</p>
         </div>

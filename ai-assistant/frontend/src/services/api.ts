@@ -279,6 +279,8 @@ export const api = {
     json<{ ok: boolean; entry: any }>('/api/jarvis/mobile/action-result', opts('POST', payload)),
   jarvisMobileHistory: () => json<{ actions: any[] }>('/api/jarvis/mobile/history'),
   jarvisMobileClearHistory: () => json<{ ok: boolean }>('/api/jarvis/mobile/history', opts('DELETE')),
+  jarvisMobileImportContacts: (contacts: Array<{ name: string; phone: string }>) =>
+    json<{ ok: boolean; imported: number }>('/api/jarvis/mobile/import-contacts', opts('POST', { contacts })),
   jarvisDevices: () => json<{ devices: any[] }>('/api/jarvis/devices'),
   jarvisRegisterDevice: (deviceName: string, platform: string, capabilities: string[]) =>
     json<{ ok: boolean; device: any }>('/api/jarvis/devices/register', opts('POST', { deviceName, platform, capabilities })),

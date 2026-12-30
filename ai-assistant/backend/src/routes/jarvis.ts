@@ -1001,6 +1001,28 @@ jarvisRouter.delete('/mobile/history', (req, res) => {
   res.json({ ok: true });
 });
 
+jarvisRouter.post('/mobile/import-contacts', (req, res) => {
+  const list = Array.isArray(req.body?.contacts) ? req.body.contacts : [];
+  const db = getDb();
+  const ins = db.prepare(`
+    INSERT INTO jarvis_whatsapp_contacts (user_id, jid, name, phone, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(user_id, jid) DO UPDATE SET name = COALESCE(NULLIF(excluded.name, ''), name), updated_at = datetime('now')
+  `);
+  let imported = 0;
+  for (const item of list) {
+    const name = String(item?.name || '').trim();
+    const rawPhone = String(item?.phone || '').replace(/[^\d]/g, '');
+    const digits = rawPhone.length === 11 && rawPhone.startsWith('0') ? rawPhone.slice(1) : rawPhone;
+    const phone = digits.length === 10 ? `91${digits}` : digits;
+    if (phone.length >= 11 && phone.length <= 15) {
+      ins.run(req.user!.id, `${phone}@s.whatsapp.net`, name || phone, phone);
+      imported++;
+    }
+  }
+  res.json({ ok: true, imported });
+});
+
 // ---- Cross-Device Registry & Task Handoff ----
 jarvisRouter.get('/devices', (req, res) => {
   res.json({ devices: listUserDevices(req.user!.id) });

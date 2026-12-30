@@ -343,10 +343,9 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
       session.sock = null;
       session.qrDataUrl = null;
       if (loggedOut) {
+        // Keep saved contacts & inbox history intact; only mark disconnected without wiping creds unless explicit user logout
         session.status = 'disconnected';
-        session.phone = null;
-        session.pushName = null;
-        try { fs.rmSync(authDir, { recursive: true, force: true }); } catch { /* ignore */ }
+        session.lastError = 'WhatsApp session needs reconnect (click Connect to resume without losing contacts/history).';
       } else {
         // Keep status as 'connecting' and auto-reconnect persistently whenever creds.json exists
         const hasCreds = fs.existsSync(path.join(authDir, 'creds.json'));
