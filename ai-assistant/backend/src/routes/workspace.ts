@@ -319,8 +319,8 @@ workspaceRouter.post('/tools/image', async (req, res) => {
   const imgId = newId('img');
   getDb().prepare(`
     INSERT INTO generated_images (id, user_id, prompt, size, style, image_url, provider, revised_prompt)
-    VALUES (?, ?, ?, ?, ?, ?, 'openai', ?)
-  `).run(imgId, req.user!.id, parsed.data.prompt, parsed.data.size ?? '1024x1024', parsed.data.style ?? 'general', result.imageUrl ?? null, result.revisedPrompt ?? '');
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(imgId, req.user!.id, parsed.data.prompt, parsed.data.size ?? '1024x1024', parsed.data.style ?? 'general', result.imageUrl ?? null, result.provider || 'ai', result.revisedPrompt ?? '');
   res.json({ ...result, id: imgId });
 });
 

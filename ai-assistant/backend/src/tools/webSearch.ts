@@ -65,10 +65,30 @@ export async function searchWeb(query: string, limit = 6): Promise<SearchCitatio
       }
       idx++;
     }
-    return results;
-  } catch {
-    return [];
-  }
+    if (results.length > 0) return results;
+  } catch { /* fallback below */ }
+
+  // Fallback: Wikipedia Opensearch API (reliable from cloud datacenters when DuckDuckGo HTML rate-limits)
+  try {
+    const wikiResp = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(clean)}&limit=${limit}&namespace=0&format=json`,
+      { headers: { 'User-Agent': 'AURA-AI/1.0' }, signal: AbortSignal.timeout(4500) }
+    );
+    if (wikiResp.ok) {
+      const data = (await wikiResp.json()) as [string, string[], string[], string[]];
+      const titles = data?.[1] || [];
+      const descs = data?.[2] || [];
+      const urls = data?.[3] || [];
+      const out: SearchCitation[] = [];
+      for (let i = 0; i < titles.length && out.length < limit; i++) {
+        if (urls[i] && titles[i]) {
+          out.push({ title: titles[i], url: urls[i], snippet: descs[i] || '', domain: 'wikipedia.org' });
+        }
+      }
+      return out;
+    }
+  } catch { /* ignore */ }
+  return [];
 }
 
 /**
