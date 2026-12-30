@@ -585,9 +585,9 @@ export default function JarvisDashboard({
         backgroundSize: '100% 100%, 100% 100%, 56px 56px, 56px 56px',
       }}
     >
-      {/* Unified Sleek Single-Tier Navigation & Telemetry Strip */}
-      <div className="shrink-0 flex items-center justify-between gap-3 px-4 md:px-5 border-b border-white/[0.06] bg-[#090d16]/85 backdrop-blur-xl">
-        <div className="flex items-center gap-1 overflow-x-auto min-w-0">
+      {/* Unified Sleek Navigation & Telemetry Strip (Stacks cleanly on mobile so all tabs are reachable) */}
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 px-3 sm:px-4 md:px-5 border-b border-white/[0.06] bg-[#090d16]/85 backdrop-blur-xl">
+        <div className="w-full sm:w-auto flex items-center gap-1 overflow-x-auto min-w-0">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -604,7 +604,7 @@ export default function JarvisDashboard({
           ))}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 py-1.5">
+        <div className="flex items-center justify-end gap-2 shrink-0 pb-1.5 sm:py-1.5">
           <div className="hidden xl:flex items-center gap-1.5 font-mono text-[10px]">
             <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${
               phase === 'listening' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
@@ -824,7 +824,7 @@ export default function JarvisDashboard({
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') executeCommand(undefined, true); }}
-                  placeholder={phase === 'listening' ? 'Listening... boliye (command ya baat karein)' : "Type ya Mic dabakar bolein ('open youtube', 'volume badhao', ya normal baat)..."}
+                  placeholder={phase === 'listening' ? 'Listening... boliye' : 'Type or speak command...'}
                   className="flex-1 bg-transparent outline-none text-sm text-white placeholder:text-slate-500"
                 />
                 <span className="hidden sm:inline text-[10px] font-mono text-slate-600 pr-1">Enter ↵</span>

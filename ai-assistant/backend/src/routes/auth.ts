@@ -73,9 +73,10 @@ authRouter.post('/register', (req, res) => {
     db.prepare('INSERT INTO admin_users (user_id) VALUES (?)').run(userId);
   }
 
-  issueSession(userId, req, res);
+  const sessionToken = issueSession(userId, req, res);
   writeAudit('auth.register', { userId, ip: req.ip, details: { role } });
   res.status(201).json({
+    sessionToken,
     user: { id: userId, email, display_name: cleanName, phone: cleanPhone, role, plan: role === 'superadmin' ? 'enterprise' : 'free' },
   });
 });
@@ -101,9 +102,10 @@ authRouter.post('/login', (req, res) => {
     res.status(403).json({ error: 'Account is suspended. Contact administrator.' });
     return;
   }
-  issueSession(user.id, req, res);
+  const sessionToken = issueSession(user.id, req, res);
   writeAudit('auth.login', { userId: user.id, ip: req.ip });
   res.json({
+    sessionToken,
     user: { id: user.id, email: user.email, display_name: user.display_name, phone: user.phone || '', role: user.role, plan: user.plan },
   });
 });

@@ -677,12 +677,12 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 h-full">
         <header className={`h-14 shrink-0 flex items-center justify-between gap-2 px-4 border-b ${dark ? 'border-zinc-800/80 bg-zinc-950/80' : 'border-zinc-200 bg-white/80'} backdrop-blur`}>
-          <div className="flex items-center gap-2 min-w-0">
-            <button onClick={() => setSidebarOpen(true)} className="md:hidden p-1.5 rounded-lg hover:bg-zinc-800/30"><Menu className="w-5 h-5" /></button>
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+            <button onClick={() => setSidebarOpen(true)} className="md:hidden shrink-0 p-1.5 rounded-lg hover:bg-zinc-800/30"><Menu className="w-5 h-5" /></button>
             <select
               value={selectedModelId}
               onChange={(e) => setSelectedModelId(e.target.value)}
-              className={`rounded-xl px-2.5 py-1.5 text-xs font-medium border outline-none max-w-[200px] ${dark ? 'bg-zinc-900 border-zinc-800' : 'bg-zinc-100 border-zinc-300'}`}
+              className={`rounded-xl px-2 sm:px-2.5 py-1.5 text-xs font-medium border outline-none max-w-[130px] sm:max-w-[210px] truncate shrink ${dark ? 'bg-zinc-900 border-zinc-800' : 'bg-zinc-100 border-zinc-300'}`}
             >
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -692,7 +692,7 @@ export default function App() {
             </select>
             <button
               onClick={() => setView(view === 'jarvis' ? 'chat' : 'jarvis')}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold border transition ${
+              className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold border transition ${
                 view === 'jarvis'
                   ? 'border-cyan-400 bg-cyan-400 text-zinc-950'
                   : dark ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20' : 'border-cyan-600/40 bg-cyan-50 text-cyan-700'
@@ -710,10 +710,10 @@ export default function App() {
                     setInstallPrompt(null);
                   } catch { /* ignore */ }
                 }}
-                className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold border border-emerald-400/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition"
+                className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-xl px-2 sm:px-2.5 py-1.5 text-xs font-semibold border border-emerald-400/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition"
                 title="Download / Install JARVIS App on Mobile or PC"
               >
-                <Download className="w-3.5 h-3.5" /> Install App
+                <Download className="w-3.5 h-3.5" /> <span className="sm:hidden">Install</span><span className="hidden sm:inline">Install App</span>
               </button>
             )}
             {view === 'chat' && personalities.length > 0 && (
@@ -1094,8 +1094,8 @@ export default function App() {
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}
-                    placeholder={webSearch ? 'Ask with live web search...' : 'Message AURA AI (Hindi, Hinglish, or English)...'}
-                    className="flex-1 resize-none bg-transparent outline-none text-sm py-2 max-h-36"
+                    placeholder={webSearch ? 'Web search...' : 'Message AURA AI...'}
+                    className="flex-1 min-w-0 resize-none bg-transparent outline-none text-sm leading-snug py-2 min-h-[38px] max-h-36"
                   />
                   {streaming ? (
                     <button onClick={() => abortRef.current?.abort()} className="p-2 rounded-xl bg-red-500 text-white" title="Stop generation">

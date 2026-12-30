@@ -1,3 +1,22 @@
+const TOKEN_STORAGE_KEY = 'aura_session_token';
+
+function getStoredToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setStoredToken(token?: string | null) {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const opts = (method = 'GET', body?: unknown): RequestInit => ({
   method,
   credentials: 'include',
@@ -9,7 +28,12 @@ const API_BASE = ((import.meta as any).env?.VITE_API_BASE || '').replace(/\/+$/,
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
-  const resp = await fetch(fullUrl, { credentials: 'include', ...init });
+  const headers = new Headers(init?.headers || {});
+  const storedToken = getStoredToken();
+  if (storedToken && !headers.has('x-session-token')) {
+    headers.set('x-session-token', storedToken);
+  }
+  const resp = await fetch(fullUrl, { credentials: 'include', ...init, headers });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new Error(data.error || `Request failed (${resp.status})`);
   return data as T;
@@ -18,11 +42,23 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   // Auth
   me: () => json<{ user: any; profile: any }>('/api/auth/me'),
-  register: (email: string, password: string, displayName: string, phone?: string) =>
-    json<{ user: any }>('/api/auth/register', opts('POST', { email, password, displayName, phone })),
-  login: (email: string, password: string) =>
-    json<{ user: any }>('/api/auth/login', opts('POST', { email, password })),
-  logout: () => json<{ ok: boolean }>('/api/auth/logout', opts('POST')),
+  register: async (email: string, password: string, displayName: string, phone?: string) => {
+    const res = await json<{ user: any; sessionToken?: string }>('/api/auth/register', opts('POST', { email, password, displayName, phone }));
+    if (res.sessionToken) setStoredToken(res.sessionToken);
+    return res;
+  },
+  login: async (email: string, password: string) => {
+    const res = await json<{ user: any; sessionToken?: string }>('/api/auth/login', opts('POST', { email, password }));
+    if (res.sessionToken) setStoredToken(res.sessionToken);
+    return res;
+  },
+  logout: async () => {
+    try {
+      return await json<{ ok: boolean }>('/api/auth/logout', opts('POST'));
+    } finally {
+      setStoredToken(null);
+    }
+  },
   updateProfile: (payload: Record<string, unknown>) =>
     json<{ user: any; profile: any }>('/api/auth/profile', opts('PATCH', payload)),
 
