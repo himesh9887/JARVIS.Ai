@@ -991,44 +991,52 @@ export default function JarvisDashboard({
         <div className="flex-1 min-h-0 min-w-0 w-full grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Main Column: Fixed Compact Hero at top + Instagram-style scrollable Chat + Fixed Composer at bottom */}
           <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0 min-w-0 w-full">
-            {/* Fixed Compact Hero Orb Card (stays pinned at top, never scrolls away) */}
-            <div className="shrink-0 px-3 sm:px-4 md:px-7 pt-3 pb-2 border-b border-white/[0.06] bg-[#070b13]/90 backdrop-blur-xl">
+            {/* Fixed Premium Hero Orb & Quick Actions Card */}
+            <div className="shrink-0 px-3 sm:px-5 md:px-7 pt-3 pb-2.5 border-b border-white/[0.07] bg-gradient-to-b from-[#090e1a]/95 to-[#06090f]/95 backdrop-blur-xl">
               <div className="max-w-4xl w-full min-w-0 mx-auto">
-                <div className="relative overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-br from-[#101829]/95 via-[#0d1422]/90 to-[#0b101d]/95 p-3 sm:p-4 shadow-xl shadow-black/35">
-                  <div className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-cyan-500/10 blur-3xl" />
-                  <div className="relative flex items-center gap-3 sm:gap-4">
-                    <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="compact" />
-                    <div className="flex-1 text-left space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="text-base sm:text-xl font-bold tracking-tight text-white">Hey, {firstName}</h3>
-                        <span className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                <div className="relative overflow-hidden rounded-3xl border border-cyan-400/20 bg-gradient-to-br from-[#121c31]/95 via-[#0e1526]/90 to-[#0a0f1d]/95 p-4 sm:p-5 shadow-[0_12px_40px_rgba(0,0,0,0.55)]">
+                  <div className="pointer-events-none absolute -top-20 -right-20 w-64 h-64 rounded-full bg-cyan-500/15 blur-3xl" />
+                  <div className="pointer-events-none absolute -bottom-16 -left-16 w-48 h-48 rounded-full bg-indigo-500/15 blur-3xl" />
+                  <div className="relative flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
+                    <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="large" />
+                    <div className="flex-1 text-center sm:text-left space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                        <h3 className="text-xl sm:text-2xl font-bold tracking-tight bg-gradient-to-r from-white via-cyan-100 to-indigo-200 bg-clip-text text-transparent">
+                          Hey, {firstName}
+                        </h3>
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-mono px-2.5 py-0.5 rounded-full border ${
                           status?.desktopAgent?.connected
-                            ? 'border-cyan-400/35 bg-cyan-500/10 text-cyan-200'
-                            : 'border-white/10 bg-white/5 text-slate-400'
+                            ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                            : 'border-white/15 bg-white/5 text-slate-300'
                         }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400' : 'bg-slate-500'}`} />
-                          {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud'}
+                          <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400 animate-pulse' : 'bg-slate-400'}`} />
+                          {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud Mode'}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2.5 py-0.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 text-emerald-300">
                           <Volume2 className="w-2.5 h-2.5" /> {activeVoiceLabel}
                         </span>
                       </div>
-                      <p className="text-[11px] sm:text-xs text-slate-400 truncate">
-                        Voice + Chat co-pilot — neeche scroll karke saari chat dekhein.
+                      <p className="text-xs sm:text-[13px] text-slate-300/90">
+                        Your premium AI co-pilot — WhatsApp, Calls, Songs, Screen Watch aur Laptop/Mobile control ek jagah.
                       </p>
                     </div>
                   </div>
 
-                  {/* Compact Horizontal Quick Action Pills */}
-                  <div className="relative mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {/* Premium Quick Action Cards */}
+                  <div className="relative mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {QUICK_ACTIONS.map((a) => (
                       <button
                         key={a.label}
                         onClick={() => executeCommand(a.prompt, false)}
-                        className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.08] hover:border-cyan-400/35 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition"
+                        className="group flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-white/[0.035] hover:bg-white/[0.08] hover:border-cyan-400/40 px-3 py-2.5 text-left transition shadow-sm"
                       >
-                        <a.Icon className="w-3.5 h-3.5 text-cyan-300" />
-                        <span>{a.label}</span>
+                        <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${a.color}`}>
+                          <a.Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate group-hover:text-cyan-200 transition">{a.label}</div>
+                          <div className="text-[10px] text-slate-400 truncate">{a.desc}</div>
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -1036,21 +1044,21 @@ export default function JarvisDashboard({
               </div>
             </div>
 
-            {/* Scrollable Instagram-style Chat Feed */}
-            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden min-w-0 px-3 sm:px-4 md:px-7 py-3 sm:py-4">
+            {/* Compact Instagram-Style Scrollable Chat Feed */}
+            <div className="flex-1 min-h-[140px] overflow-y-auto overflow-x-hidden min-w-0 px-3 sm:px-5 md:px-7 py-2.5">
               <div className="max-w-4xl w-full min-w-0 mx-auto">
-                <div className="space-y-3 pb-2">
+                <div className="space-y-2 pb-1">
                   {chat.map((msg) => (
-                    <div key={msg.id} className={`aura-fade-up flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div key={msg.id} className={`aura-fade-up flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                       {msg.role === 'assistant' && (
-                        <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-400/25 to-indigo-500/30 border border-cyan-400/40 flex items-center justify-center text-cyan-200 font-bold text-xs shrink-0 mt-0.5 shadow-lg shadow-cyan-500/10">
+                        <div className="w-7 h-7 rounded-full bg-gradient-to-br from-cyan-400/30 to-indigo-500/35 border border-cyan-400/45 flex items-center justify-center text-cyan-200 font-bold text-[11px] shrink-0 mt-0.5 shadow-md shadow-cyan-500/10">
                           J
                         </div>
                       )}
-                      <div className={`group max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                      <div className={`group max-w-[82%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 text-xs sm:text-[13px] leading-snug ${
                         msg.role === 'user'
-                          ? 'bg-gradient-to-br from-cyan-500/20 to-sky-600/15 border border-cyan-400/35 text-white'
-                          : 'bg-[#0f1624]/90 border border-white/[0.08] text-slate-100 shadow-lg shadow-black/25 backdrop-blur'
+                          ? 'rounded-br-sm bg-gradient-to-br from-cyan-500/25 to-sky-600/20 border border-cyan-400/35 text-white'
+                          : 'rounded-bl-sm bg-[#0f1624]/95 border border-white/[0.08] text-slate-100 shadow-md shadow-black/25 backdrop-blur'
                       }`}>
                         {msg.run?.hired_agent && (
                           <div className="mb-2 flex flex-wrap items-center gap-1.5">

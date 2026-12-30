@@ -279,6 +279,7 @@ export default function App() {
       screenStreamRef.current = null;
     }
     if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
+    try { (window as any).AuraAndroidBridge?.stopLiveScreenShare?.(); } catch {}
     setScreenStream(null);
     setScreenSharing(false);
   }
@@ -352,28 +353,28 @@ export default function App() {
 
   async function startGlobalScreenShare(enableAutoWatch = true, enableAutoReturn = false) {
     setScreenError('');
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      // Mobile browsers don't support getDisplayMedia — open Screenshot / Screen Photo picker so user can share any screen immediately!
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = 'image/*';
-      input.onchange = () => {
-        const file = input.files?.[0];
-        if (!file) {
-          setScreenError('Mobile browser live screen share support nahi karta — screenshot select karke analyze kar sakte hain.');
-          return;
+    const bridge = (window as any).AuraAndroidBridge;
+    if (bridge?.startLiveScreenShare) {
+      let lastAnalyzedAt = 0;
+      (window as any).__onMobileScreenFrame = (dataUrl: string) => {
+        setScreenSharing(true);
+        if (enableAutoWatch) setScreenAutoWatch(true);
+        if (enableAutoReturn) setScreenAutoReturn(true);
+        const now = Date.now();
+        if (now - lastAnalyzedAt >= 4500) {
+          lastAnalyzedAt = now;
+          void analyzeScreenFrame(dataUrl, 'provided_image');
         }
-        const reader = new FileReader();
-        reader.onload = () => {
-          const dataUrl = String(reader.result || '');
-          if (dataUrl) {
-            setScreenSharing(true);
-            void analyzeScreenFrame(dataUrl, 'provided_image');
-          }
-        };
-        reader.readAsDataURL(file);
       };
-      input.click();
+      (window as any).__onMobileScreenShareDenied = () => {
+        setScreenSharing(false);
+        setScreenError('Mobile live screen share permission cancel kar di gayi.');
+      };
+      bridge.startLiveScreenShare();
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setScreenError('Mobile browser live screen share allow nahi karta — Live Mobile Screen Share ke liye JARVIS Android Companion App (APK) use karein.');
       return;
     }
     try {

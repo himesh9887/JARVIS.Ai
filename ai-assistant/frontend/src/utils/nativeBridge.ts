@@ -52,6 +52,8 @@ export interface AuraAndroidBridgeInterface {
   stopBackgroundMedia?: () => boolean;
   requestIgnoreBatteryOptimizations?: () => boolean;
   setTorch?: (enabled: boolean) => boolean;
+  startLiveScreenShare?: () => boolean;
+  stopLiveScreenShare?: () => boolean;
 }
 
 declare global {

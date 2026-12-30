@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -45,6 +46,33 @@ class MainActivity : AppCompatActivity() {
     ) { _ ->
         webView.post {
             webView.evaluateJavascript("window.dispatchEvent(new Event('visibilitychange'));", null)
+        }
+    }
+
+    private val screenShareLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK && result.data != null) {
+            JarvisScreenShareService.onFrameListener = { dataUrl ->
+                webView.post {
+                    val escaped = JSONObject.quote(dataUrl)
+                    webView.evaluateJavascript("window.__onMobileScreenFrame && window.__onMobileScreenFrame($escaped);", null)
+                }
+            }
+            val svc = Intent(this, JarvisScreenShareService::class.java).apply {
+                action = JarvisScreenShareService.ACTION_START
+                putExtra(JarvisScreenShareService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(JarvisScreenShareService.EXTRA_DATA, result.data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc)
+            } else {
+                startService(svc)
+            }
+        } else {
+            webView.post {
+                webView.evaluateJavascript("window.__onMobileScreenShareDenied && window.__onMobileScreenShareDenied();", null)
+            }
         }
     }
 
@@ -431,6 +459,25 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        @JavascriptInterface
+        fun startLiveScreenShare(): Boolean {
+            val mpm = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            runOnUiThread {
+                screenShareLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun stopLiveScreenShare(): Boolean {
+            JarvisScreenShareService.onFrameListener = null
+            val svc = Intent(ctx, JarvisScreenShareService::class.java).apply {
+                action = JarvisScreenShareService.ACTION_STOP
+            }
+            ctx.startService(svc)
+            return true
         }
     }
 }
