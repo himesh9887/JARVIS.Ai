@@ -31,7 +31,7 @@ function issueSession(userId: string, req: any, res: any): string {
 
   res.cookie(SESSION_COOKIE, rawToken, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: env.cookieSecure ? 'none' : 'lax',
     secure: env.cookieSecure,
     expires: new Date(expiresAt),
     path: '/',
@@ -113,7 +113,11 @@ authRouter.post('/logout', (req, res) => {
     getDb().prepare('DELETE FROM user_sessions WHERE id = ?').run(req.sessionId);
     writeAudit('auth.logout', { userId: req.user?.id, ip: req.ip });
   }
-  res.clearCookie(SESSION_COOKIE, { path: '/' });
+  res.clearCookie(SESSION_COOKIE, {
+    path: '/',
+    sameSite: env.cookieSecure ? 'none' : 'lax',
+    secure: env.cookieSecure,
+  });
   res.json({ ok: true });
 });
 
