@@ -22,8 +22,20 @@ export function createApp() {
   getDb(); // Initialize schema + seeds on boot
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-  app.use(cors({ origin: env.corsOrigin.split(',').map((o) => o.trim()), credentials: true }));
+  const configuredOrigins = env.corsOrigin.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+  app.use(cors({
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      const clean = origin.replace(/\/+$/, '');
+      if (configuredOrigins.includes(clean) || /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(clean) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean)) {
+        return cb(null, true);
+      }
+      return cb(new Error('Not allowed by CORS'));
+    },
+    credentials: true,
+  }));
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
   app.use(attachSession);
