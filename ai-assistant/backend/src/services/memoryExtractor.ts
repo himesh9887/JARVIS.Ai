@@ -1,10 +1,22 @@
 import { getDb } from '../database/db.js';
 import { newId } from '../utils/crypto.js';
 import { writeAudit } from '../utils/audit.js';
+import { generateWithFallback } from '../providers/aiOrchestrator.js';
+
+export type MemoryCategory =
+  | 'identity'
+  | 'profile'
+  | 'preference'
+  | 'goal'
+  | 'important_event'
+  | 'people'
+  | 'task_plan'
+  | 'live_status'
+  | 'fact';
 
 export interface ExtractedMemory {
   content: string;
-  category: 'identity' | 'profile' | 'preference' | 'goal' | 'fact';
+  category: MemoryCategory;
 }
 
 function cleanFact(raw: string): string {
@@ -103,6 +115,15 @@ export function extractMemoriesFromPrompt(prompt: string): ExtractedMemory[] {
     push(`User Goal: ${goalMatch[1]}`, 'goal');
   }
 
+  // 4. Important events, payments, people, and plans
+  if (/\b(diya\s+tha|diye\s+the|liya\s+tha|udhar|payment|bheja\s+tha|exam|interview|birthday|anniversary|trip|wedding|shaadi|hospital|doctor)\b/i.test(raw) && raw.length >= 12) {
+    push(raw, 'important_event');
+  } else if (/\b(karwana\s+hai|banana\s+hai|jana\s+hai|khareedna\s+hai|dena\s+hai|milna\s+hai|deadline|schedule)\b/i.test(raw) && raw.length >= 12) {
+    push(raw, 'task_plan');
+  } else if (/\b(mera\s+(?:dost|bhai|friend|client|boss|cousin)|meri\s+(?:behan|sister|mummy|friend))\b/i.test(raw) && raw.length >= 12) {
+    push(raw, 'people');
+  }
+
   return found;
 }
 
@@ -135,4 +156,92 @@ export function autoSaveMemoriesFromPrompt(userId: string, prompt: string): Extr
     writeAudit('memory.auto_saved', { userId, details: { count: saved.length, items: saved.map((s) => s.content) } });
   }
   return saved;
+}
+
+/**
+ * Background AI-powered extractor: captures important facts, events, payments,
+ * people details, promises, or plans from natural conversation without adding latency.
+ */
+export async function aiExtractAndSaveImportantMemories(userId: string, userPrompt: string, assistantReply: string): Promise<void> {
+  try {
+    const raw = String(userPrompt || '').trim();
+    if (raw.length < 14 || /^(hi|hello|hey|ok|okay|haan|han|no|nahi|thanks|thank you|bye)\b[.!?]*$/i.test(raw)) return;
+    if (/^(open|kholo|play|baja|chala|volume|brightness|torch|shutdown|restart)\b/i.test(raw)) return;
+
+    const db = getDb();
+    const profile = db.prepare('SELECT memory_consent FROM user_profiles WHERE user_id = ?').get(userId) as { memory_consent?: number } | undefined;
+    if (profile && profile.memory_consent === 0) return;
+
+    const res = await generateWithFallback(
+      userId,
+      [
+        {
+          role: 'system',
+          content:
+            'Extract ONLY genuinely important long-term facts from the user message (e.g., personal info, payments/udhar, people/relationships, upcoming events/exams/trips, plans/tasks, preferences, goals). ' +
+            'Ignore casual greetings, generic questions, or one-off commands. ' +
+            'Return ONLY a JSON array of objects: [{"content":"crisp fact in same language","category":"important_event|people|task_plan|profile|preference|goal|fact"}]. ' +
+            'If nothing important to save, return [].',
+        },
+        {
+          role: 'user',
+          content: `User: ${raw.slice(0, 600)}\nAssistant: ${String(assistantReply || '').slice(0, 300)}`,
+        },
+      ],
+      undefined,
+      undefined,
+      { onToken: () => {} }
+    );
+
+    const match = res.content.match(/\[[\s\S]*\]/);
+    if (!match) return;
+    const parsed = JSON.parse(match[0]);
+    if (!Array.isArray(parsed) || parsed.length === 0) return;
+
+    const allowed = new Set<MemoryCategory>(['identity', 'profile', 'preference', 'goal', 'important_event', 'people', 'task_plan', 'live_status', 'fact']);
+    const existing = db.prepare('SELECT content FROM user_memory WHERE user_id = ?').all(userId) as Array<{ content: string }>;
+    const existingSet = new Set(existing.map((e) => e.content.toLowerCase().trim()));
+    const ins = db.prepare('INSERT INTO user_memory (id, user_id, content, category) VALUES (?, ?, ?, ?)');
+
+    for (const item of parsed.slice(0, 3)) {
+      const content = cleanFact(String(item?.content || ''));
+      const cat = allowed.has(item?.category) ? (item.category as MemoryCategory) : 'fact';
+      if (content.length < 6 || existingSet.has(content.toLowerCase())) continue;
+      ins.run(newId('mem'), userId, content, cat);
+      existingSet.add(content.toLowerCase());
+    }
+  } catch {
+    // Never fail main chat if background memory extraction fails
+  }
+}
+
+/**
+ * Recalls memories relevant to the current query (keyword match + recent memories)
+ * including when each memory was saved so JARVIS can say "us time ye baat hui thi".
+ */
+export function recallRelevantMemories(userId: string, query: string, limit = 30): Array<{ content: string; category: string; created_at: string }> {
+  const db = getDb();
+  const all = db
+    .prepare('SELECT content, category, created_at FROM user_memory WHERE user_id = ? ORDER BY created_at DESC LIMIT 200')
+    .all(userId) as Array<{ content: string; category: string; created_at: string }>;
+
+  if (all.length <= limit) return all;
+
+  const words = String(query || '')
+    .toLowerCase()
+    .split(/[^a-z0-9\u0900-\u097F]+/)
+    .filter((w) => w.length >= 3);
+
+  const scored = all.map((m, idx) => {
+    const low = m.content.toLowerCase();
+    let score = idx < 12 ? 2 : 0; // always keep recent context
+    for (const w of words) {
+      if (low.includes(w)) score += 5;
+    }
+    if (m.category === 'identity' || m.category === 'live_status') score += 3;
+    return { m, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map((x) => x.m);
 }

@@ -493,9 +493,24 @@ export function ProjectsPanel() {
   );
 }
 
+const MEMORY_TYPES: Array<{ id: string; label: string; badge: string }> = [
+  { id: 'important_event', label: 'Important Event', badge: 'bg-amber-500/15 text-amber-300 border-amber-400/35' },
+  { id: 'people', label: 'People', badge: 'bg-pink-500/15 text-pink-300 border-pink-400/35' },
+  { id: 'task_plan', label: 'Task / Plan', badge: 'bg-sky-500/15 text-sky-300 border-sky-400/35' },
+  { id: 'profile', label: 'Profile', badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/35' },
+  { id: 'preference', label: 'Preference', badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-400/35' },
+  { id: 'goal', label: 'Goal', badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35' },
+  { id: 'identity', label: 'Identity', badge: 'bg-violet-500/15 text-violet-300 border-violet-400/35' },
+  { id: 'live_status', label: 'Live Status', badge: 'bg-rose-500/15 text-rose-300 border-rose-400/35' },
+  { id: 'fact', label: 'Fact', badge: 'bg-slate-500/15 text-slate-300 border-slate-400/35' },
+];
+
 export function MemoryPanel() {
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [text, setText] = useState('');
+  const [category, setCategory] = useState('important_event');
+  const [filterType, setFilterType] = useState('all');
+  const [search, setSearch] = useState('');
 
   async function load() {
     const r = await api.memories();
@@ -505,37 +520,94 @@ export function MemoryPanel() {
 
   async function add() {
     if (!text.trim()) return;
-    await api.addMemory(text.trim());
+    await api.addMemory(text.trim(), category);
     setText('');
     load();
   }
 
+  const filtered = memories.filter((m) => {
+    const matchesType = filterType === 'all' || m.category === filterType;
+    const matchesSearch = !search.trim() || m.content.toLowerCase().includes(search.toLowerCase());
+    return matchesType && matchesSearch;
+  });
+
   return (
-    <div className="flex-1 overflow-y-auto p-5 md:p-8 space-y-6">
+    <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 space-y-5">
       <div>
-        <h2 className="text-xl font-bold flex items-center gap-2"><Brain className="w-5 h-5 text-emerald-400" /> Long-Term Memory</h2>
-        <p className="text-xs text-zinc-400">Saved preferences and facts injected into AI responses (toggle consent anytime in Settings).</p>
+        <h2 className="text-xl font-bold flex items-center gap-2"><Brain className="w-5 h-5 text-emerald-400" /> Smart Long-Term Memory ({memories.length})</h2>
+        <p className="text-xs text-zinc-400">Baat-cheet ki saari zaroori baatein Memory Type aur date-time ke saath save hoti hain — related baat aane par JARVIS turant yaad dila deta hai.</p>
       </div>
-      <div className="flex gap-2">
+
+      {/* Add Memory with Memory Type */}
+      <div className="liquid-glass-card rounded-2xl p-3.5 flex flex-col sm:flex-row gap-2">
+        <select
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          className="rounded-xl bg-zinc-900/90 border border-white/15 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+        >
+          {MEMORY_TYPES.map((t) => (
+            <option key={t.id} value={t.id}>{t.label}</option>
+          ))}
+        </select>
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && add()}
-          placeholder="Remember something about me..."
-          className="flex-1 rounded-xl bg-zinc-900 border border-zinc-800 px-4 py-2.5 text-sm outline-none focus:border-emerald-500"
+          placeholder="Koi zaroori baat, event, payment ya plan save karein..."
+          className="flex-1 rounded-xl bg-zinc-900/90 border border-white/15 px-4 py-2 text-sm text-white outline-none focus:border-emerald-500"
         />
-        <button onClick={add} className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold px-5 py-2.5 text-sm">Save</button>
+        <button onClick={add} className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold px-5 py-2 text-sm shrink-0">Save</button>
       </div>
+
+      {/* Search + Memory Type Filter Pills */}
+      <div className="space-y-2.5">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Purani yaadon mein search karein..."
+          className="w-full rounded-xl bg-zinc-900/80 border border-white/10 px-3.5 py-2 text-xs text-white outline-none focus:border-cyan-400"
+        />
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            onClick={() => setFilterType('all')}
+            className={`px-3 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition ${filterType === 'all' ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200' : 'border-white/10 text-zinc-400 hover:text-white'}`}
+          >
+            All ({memories.length})
+          </button>
+          {MEMORY_TYPES.map((t) => {
+            const count = memories.filter((m) => m.category === t.id).length;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setFilterType(t.id)}
+                className={`px-3 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition ${filterType === t.id ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200' : 'border-white/10 text-zinc-400 hover:text-white'}`}
+              >
+                {t.label}{count > 0 ? ` (${count})` : ''}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="space-y-2">
-        {memories.length === 0 && <div className="text-sm text-zinc-500">No memories stored yet.</div>}
-        {memories.map((m) => (
-          <div key={m.id} className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-3.5 flex items-center justify-between gap-3">
-            <span className="text-sm">{m.content}</span>
-            <button onClick={async () => { await api.deleteMemory(m.id); load(); }} className="text-zinc-500 hover:text-red-400">
-              <Trash2 className="w-4 h-4" />
-            </button>
-          </div>
-        ))}
+        {filtered.length === 0 && <div className="text-sm text-zinc-500">Is filter mein koi memory nahi hai.</div>}
+        {filtered.map((m) => {
+          const meta = MEMORY_TYPES.find((t) => t.id === m.category) || MEMORY_TYPES[MEMORY_TYPES.length - 1];
+          return (
+            <div key={m.id} className="liquid-glass-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${meta.badge}`}>{meta.label}</span>
+                  {m.created_at && <span className="text-[10px] font-mono text-zinc-500">{m.created_at.slice(0, 16).replace('T', ' ')}</span>}
+                </div>
+                <div className="text-sm text-slate-100 break-words">{m.content}</div>
+              </div>
+              <button onClick={async () => { await api.deleteMemory(m.id); load(); }} className="text-zinc-500 hover:text-red-400 shrink-0 mt-1">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

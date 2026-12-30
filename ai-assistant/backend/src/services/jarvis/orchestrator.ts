@@ -5,7 +5,11 @@ import { generateWithFallback, type ChatMessage } from '../../providers/aiOrches
 import { searchWeb } from '../../tools/webSearch.js';
 import { searchTopYouTubeVideo } from '../../tools/youtubeSearch.js';
 import { isElevenLabsConfigured } from '../elevenlabs.js';
-import { autoSaveMemoriesFromPrompt } from '../memoryExtractor.js';
+import {
+  aiExtractAndSaveImportantMemories,
+  autoSaveMemoriesFromPrompt,
+  recallRelevantMemories,
+} from '../memoryExtractor.js';
 import { assessSafety, registerRun, unregisterRun } from './security.js';
 import { callDesktopAgent, getDesktopAgentStatus, getUserDesktopPermissions } from './desktopBridge.js';
 import { collectSystemMetrics } from './systemMonitor.js';
@@ -1112,9 +1116,11 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     if (profile?.bio) systemPrompt += `User bio: ${profile.bio}\n`;
     if (profile?.custom_instructions) systemPrompt += `User instructions: ${profile.custom_instructions}\n`;
     if (profile?.memory_consent !== 0) {
-      const mems = db.prepare('SELECT content, category FROM user_memory WHERE user_id = ? ORDER BY created_at DESC LIMIT 25').all(userId) as Array<{ content: string; category: string }>;
+      const mems = recallRelevantMemories(userId, opts.prompt, 30);
       if (mems.length) {
-        systemPrompt += `Persistent User Memory (ALWAYS remember & use these facts accurately — never contradict or forget them):\n${mems.map((m) => `- [${m.category}] ${m.content}`).join('\n')}\n`;
+        systemPrompt +=
+          `Persistent User Memory (ALWAYS remember & use these facts accurately. When the user mentions any related topic, person, event, or payment, proactively tell them what was saved and when, e.g. "Haan, is date ko yeh baat hui thi..."):\n` +
+          `${mems.map((m) => `- [${m.category} | ${String(m.created_at || '').slice(0, 10)}] ${m.content}`).join('\n')}\n`;
       }
     }
     if (newlySavedMemories.length) {
@@ -1143,6 +1149,9 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       );
       finalContent = aiRes.content;
       logStep(runId, hired.id, 'completed', `${hired.name} replied via ${aiRes.modelName}`, finalContent.slice(0, 600), Date.now() - tCore);
+      if (profile?.memory_consent !== 0) {
+        void aiExtractAndSaveImportantMemories(userId, opts.prompt, finalContent);
+      }
     } catch (aiErr: any) {
       if (controller.signal.aborted) throw aiErr;
       const toolSummary = gathered.length ? `\n\n### Live Data Collected\n${gathered.join('\n\n')}` : '';
