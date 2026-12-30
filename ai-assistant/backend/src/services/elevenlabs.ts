@@ -222,10 +222,11 @@ export async function streamElevenLabsSpeech(opts: SynthesizeOptions): Promise<{
   }
 
   const voiceId = await resolveVoiceId(opts.voiceId);
-  const modelId = opts.modelId || env.elevenlabsModelId || 'eleven_multilingual_v2';
+  const modelId = opts.modelId || env.elevenlabsModelId || 'eleven_flash_v2_5';
   const stability = Math.max(0, Math.min(1, opts.stability ?? 0.5));
   const similarityBoost = Math.max(0, Math.min(1, opts.similarityBoost ?? 0.75));
   const speed = Math.max(0.7, Math.min(1.2, opts.speed ?? 1.0));
+  const latencyLevel = modelId === 'eleven_flash_v2_5' ? 4 : 3;
 
   const t0 = Date.now();
   const timeoutCtrl = new AbortController();
@@ -233,7 +234,7 @@ export async function streamElevenLabsSpeech(opts: SynthesizeOptions): Promise<{
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutCtrl.signal]) : timeoutCtrl.signal;
 
   try {
-    const resp = await fetch(`${ELEVENLABS_BASE}/text-to-speech/${encodeURIComponent(voiceId)}/stream?optimize_streaming_latency=3`, {
+    const resp = await fetch(`${ELEVENLABS_BASE}/text-to-speech/${encodeURIComponent(voiceId)}/stream?optimize_streaming_latency=${latencyLevel}`, {
       method: 'POST',
       headers: {
         'xi-api-key': env.elevenlabsApiKey,

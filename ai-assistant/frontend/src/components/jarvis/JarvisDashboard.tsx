@@ -103,7 +103,7 @@ export default function JarvisDashboard({
   const [lang, setLang] = useState<'en' | 'hi' | 'hinglish'>('hinglish');
   const [responseStyle, setResponseStyle] = useState<'concise' | 'balanced' | 'detailed'>('balanced');
   const [voiceId, setVoiceId] = useState('hi-IN-SwaraNeural');
-  const [voiceModelId, setVoiceModelId] = useState<'eleven_multilingual_v2' | 'eleven_flash_v2_5'>('eleven_multilingual_v2');
+  const [voiceModelId, setVoiceModelId] = useState<'eleven_multilingual_v2' | 'eleven_flash_v2_5'>('eleven_flash_v2_5');
   const [mobileBattery, setMobileBattery] = useState<{ percent: number; charging: boolean } | null>(null);
   const [voiceGender, setVoiceGender] = useState<VoiceGenderFilter>('all');
   const [voiceSpeed, setVoiceSpeed] = useState(1.0);
@@ -185,7 +185,7 @@ export default function JarvisDashboard({
       setResponseStyle(se.settings.response_style || 'balanced');
       setContinuousVoice(Boolean(se.settings.continuous_voice));
       setVoiceId(se.settings.voice_id || (vList.voices?.[0]?.voice_id) || 'hi-IN-SwaraNeural');
-      setVoiceModelId(se.settings.voice_model_id === 'eleven_flash_v2_5' ? 'eleven_flash_v2_5' : 'eleven_multilingual_v2');
+      setVoiceModelId(se.settings.voice_model_id === 'eleven_multilingual_v2' ? 'eleven_multilingual_v2' : 'eleven_flash_v2_5');
       setVoiceSpeed(se.settings.voice_speed || 1.0);
       setVoiceStability(se.settings.voice_stability ?? 0.55);
       setVoiceVolume(se.settings.voice_volume ?? 1.0);
@@ -432,9 +432,15 @@ export default function JarvisDashboard({
     stopPlayback();
     const ctrl = new AbortController();
     ttsAbortRef.current = ctrl;
-    // Fast 3.5s cap: if server TTS takes longer, immediately fall back to instant hi-IN browser voice (no 15-20s wait!)
+    // Split first short sentence for instant playback (< 1s) while pre-fetching the remainder in parallel!
+    const sentences = clean.split(/(?<=[.!?।])\s+/);
+    const firstChunk = (sentences[0] && sentences[0].length <= 180)
+      ? sentences[0]
+      : clean.slice(0, 160);
+    const restChunk = clean.slice(firstChunk.length).trim();
+
     let timedOut = false;
-    const fastTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 3500);
+    const fastTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 2200);
 
     const after = () => {
       setPlaybackPaused(false);
@@ -443,7 +449,11 @@ export default function JarvisDashboard({
     };
 
     try {
-      const r = await synthesizeTts({ text: clean, voiceId: voiceId || 'hi-IN-SwaraNeural', modelId: voiceModelId, stability: voiceStability, speed: voiceSpeed }, ctrl.signal);
+      const restPromise = restChunk
+        ? synthesizeTts({ text: restChunk, voiceId: voiceId || 'hi-IN-SwaraNeural', modelId: voiceModelId || 'eleven_flash_v2_5', stability: voiceStability, speed: voiceSpeed }, ctrl.signal).catch(() => null)
+        : Promise.resolve(null);
+
+      const r = await synthesizeTts({ text: firstChunk, voiceId: voiceId || 'hi-IN-SwaraNeural', modelId: voiceModelId || 'eleven_flash_v2_5', stability: voiceStability, speed: voiceSpeed }, ctrl.signal);
       clearTimeout(fastTimer);
       if (ctrl.signal.aborted) return;
       const url = URL.createObjectURL(r.blob);
@@ -452,7 +462,21 @@ export default function JarvisDashboard({
       audioRef.current = el;
       el.volume = voiceVolume;
       el.src = url;
-      el.onended = () => { URL.revokeObjectURL(url); urlRef.current = null; after(); };
+      el.onended = async () => {
+        URL.revokeObjectURL(url);
+        urlRef.current = null;
+        const r2 = await restPromise;
+        if (r2 && !ctrl.signal.aborted) {
+          const url2 = URL.createObjectURL(r2.blob);
+          urlRef.current = url2;
+          el.src = url2;
+          el.onended = () => { URL.revokeObjectURL(url2); urlRef.current = null; after(); };
+          el.onerror = () => after();
+          await el.play().catch(() => after());
+          return;
+        }
+        after();
+      };
       el.onerror = () => after();
       await el.play();
     } catch {
@@ -861,8 +885,8 @@ export default function JarvisDashboard({
         backgroundSize: '100% 100%, 100% 100%, 56px 56px, 56px 56px',
       }}
     >
-      {/* Unified Sleek Navigation & Telemetry Strip (Stacks cleanly on mobile so all tabs are reachable) */}
-      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 px-3 sm:px-4 md:px-5 border-b border-white/[0.06] bg-[#090d16]/85 backdrop-blur-xl">
+      {/* Unified Liquid Glass Navigation & Telemetry Strip (100% responsive on mobile & desktop) */}
+      <div className="liquid-glass-bar shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 px-2.5 sm:px-4 md:px-5 border-b border-white/[0.12]">
         <div className="w-full sm:w-auto flex items-center gap-1 overflow-x-auto min-w-0">
           {tabs.map((t) => (
             <button
@@ -991,46 +1015,46 @@ export default function JarvisDashboard({
         <div className="flex-1 min-h-0 h-full min-w-0 w-full grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Main Column: Fixed Premium Hero at top + Instagram-style scrollable Chat + Fixed Composer at bottom */}
           <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0 h-full min-w-0 w-full overflow-hidden">
-            {/* Fixed Premium Hero Orb & Quick Actions Card */}
-            <div className="relative z-20 shrink-0 px-3 sm:px-5 md:px-7 pt-2.5 pb-2 border-b border-white/[0.08] bg-[#070b14]/95 backdrop-blur-xl">
+            {/* Fixed Liquid Glass Hero Orb & Quick Actions Card */}
+            <div className="relative z-20 shrink-0 px-2.5 sm:px-5 md:px-7 pt-2.5 pb-2 border-b border-white/[0.08] bg-[#06090f]/75 backdrop-blur-xl">
               <div className="max-w-4xl w-full min-w-0 mx-auto">
-                <div className="relative overflow-hidden rounded-3xl border border-cyan-400/20 bg-gradient-to-br from-[#121c31]/95 via-[#0e1526]/90 to-[#0a0f1d]/95 p-3.5 sm:p-5 shadow-[0_12px_40px_rgba(0,0,0,0.55)]">
-                  <div className="pointer-events-none absolute -top-20 -right-20 w-64 h-64 rounded-full bg-cyan-500/15 blur-3xl" />
-                  <div className="pointer-events-none absolute -bottom-16 -left-16 w-48 h-48 rounded-full bg-indigo-500/15 blur-3xl" />
-                  <div className="relative flex flex-row items-center gap-3.5 sm:gap-5">
+                <div className="liquid-glass-card relative overflow-hidden rounded-3xl p-3.5 sm:p-5">
+                  <div className="pointer-events-none absolute -top-20 -right-20 w-64 h-64 rounded-full bg-cyan-400/15 blur-3xl" />
+                  <div className="pointer-events-none absolute -bottom-16 -left-16 w-48 h-48 rounded-full bg-indigo-400/15 blur-3xl" />
+                  <div className="relative flex flex-row items-center gap-3 sm:gap-5">
                     <div className="shrink-0">
                       <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="compact" />
                     </div>
                     <div className="flex-1 text-left space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <h3 className="text-lg sm:text-2xl font-bold tracking-tight bg-gradient-to-r from-white via-cyan-100 to-indigo-200 bg-clip-text text-transparent">
+                        <h3 className="text-base sm:text-2xl font-bold tracking-tight bg-gradient-to-r from-white via-cyan-100 to-indigo-200 bg-clip-text text-transparent">
                           Hey, {firstName}
                         </h3>
-                        <span className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                        <span className={`liquid-glass-pill inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full ${
                           status?.desktopAgent?.connected
-                            ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
-                            : 'border-white/15 bg-white/5 text-slate-300'
+                            ? 'text-cyan-200 border-cyan-400/40'
+                            : 'text-slate-300'
                         }`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400 animate-pulse' : 'bg-slate-400'}`} />
                           {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud'}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 text-emerald-300">
+                        <span className="liquid-glass-pill inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full text-emerald-300 border-emerald-400/35">
                           <Volume2 className="w-2.5 h-2.5" /> {activeVoiceLabel}
                         </span>
                       </div>
                       <p className="text-[11px] sm:text-[13px] text-slate-300/90 line-clamp-2">
-                        Your premium AI co-pilot — WhatsApp, Calls, Songs, Screen Watch aur Laptop/Mobile control ek jagah.
+                        Your Liquid Glass AI co-pilot — WhatsApp, Calls, Songs, Screen Watch aur Laptop/Mobile control ek jagah.
                       </p>
                     </div>
                   </div>
 
-                  {/* Premium Quick Action Cards */}
+                  {/* Liquid Glass Quick Action Cards */}
                   <div className="relative mt-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
                     {QUICK_ACTIONS.map((a) => (
                       <button
                         key={a.label}
                         onClick={() => executeCommand(a.prompt, false)}
-                        className="group flex items-center gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.035] hover:bg-white/[0.08] hover:border-cyan-400/40 px-2.5 py-2 text-left transition shadow-sm"
+                        className="liquid-glass-pill group flex items-center gap-2 rounded-2xl hover:bg-white/[0.12] hover:border-cyan-400/45 px-2.5 py-2 text-left transition"
                       >
                         <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl border flex items-center justify-center shrink-0 ${a.color}`}>
                           <a.Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -1046,21 +1070,21 @@ export default function JarvisDashboard({
               </div>
             </div>
 
-            {/* Compact Instagram-Style Scrollable Chat Feed (strictly isolated between Hero & Composer) */}
-            <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden min-w-0 px-3 sm:px-5 md:px-7 py-2.5 bg-[#06090f]">
+            {/* Compact Instagram-Style Scrollable Chat Feed */}
+            <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden min-w-0 px-2.5 sm:px-5 md:px-7 py-2.5">
               <div className="max-w-4xl w-full min-w-0 mx-auto">
                 <div className="space-y-2 pb-1">
                   {chat.map((msg) => (
                     <div key={msg.id} className={`aura-fade-up flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                       {msg.role === 'assistant' && (
-                        <div className="w-7 h-7 rounded-full bg-gradient-to-br from-cyan-400/30 to-indigo-500/35 border border-cyan-400/45 flex items-center justify-center text-cyan-200 font-bold text-[11px] shrink-0 mt-0.5 shadow-md shadow-cyan-500/10">
+                        <div className="liquid-glass-pill w-7 h-7 rounded-full flex items-center justify-center text-cyan-200 font-bold text-[11px] shrink-0 mt-0.5">
                           J
                         </div>
                       )}
-                      <div className={`group max-w-[82%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 text-xs sm:text-[13px] leading-snug ${
+                      <div className={`group max-w-[88%] sm:max-w-[76%] break-words rounded-2xl px-3.5 py-2 text-xs sm:text-[13px] leading-snug ${
                         msg.role === 'user'
-                          ? 'rounded-br-sm bg-gradient-to-br from-cyan-500/25 to-sky-600/20 border border-cyan-400/35 text-white'
-                          : 'rounded-bl-sm bg-[#0f1624]/95 border border-white/[0.08] text-slate-100 shadow-md shadow-black/25 backdrop-blur'
+                          ? 'liquid-glass-pill rounded-br-sm bg-gradient-to-br from-cyan-500/25 to-sky-600/20 border-cyan-400/40 text-white'
+                          : 'liquid-glass-card rounded-bl-sm text-slate-100'
                       }`}>
                         {msg.run?.hired_agent && (
                           <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -1136,9 +1160,9 @@ export default function JarvisDashboard({
               </div>
             )}
 
-            {/* Floating Modern Composer */}
-            <div className="relative z-20 shrink-0 px-3 sm:px-4 md:px-7 py-2 border-t border-white/[0.06] bg-[#080c14]/95 backdrop-blur-xl">
-              <div className="max-w-4xl w-full min-w-0 mx-auto flex items-end gap-1.5 sm:gap-2 rounded-2xl border border-white/10 focus-within:border-cyan-400/55 focus-within:shadow-[0_0_24px_rgba(34,211,238,0.12)] bg-[#0f1624] px-2.5 sm:px-3 py-2 transition">
+            {/* Liquid Glass Composer */}
+            <div className="liquid-glass-bar relative z-20 shrink-0 px-2.5 sm:px-4 md:px-7 py-2 border-t border-white/[0.1]">
+              <div className="liquid-glass-card max-w-4xl w-full min-w-0 mx-auto flex items-end gap-1.5 sm:gap-2 rounded-2xl focus-within:border-cyan-400/55 focus-within:shadow-[0_0_24px_rgba(34,211,238,0.18)] px-2.5 sm:px-3 py-2 transition">
                 <button
                   onClick={onOrbClick}
                   className={`shrink-0 p-2 rounded-xl transition ${phase === 'listening' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40 animate-pulse' : 'text-slate-400 hover:bg-white/[0.07] hover:text-cyan-300'}`}
@@ -1178,10 +1202,10 @@ export default function JarvisDashboard({
             </div>
           </div>
 
-          {/* Refined Glass Right Rail (also accessible on mobile via Voice button!) */}
-          <aside className={`${mobileRailOpen ? 'flex fixed inset-x-3 bottom-16 top-28 z-40 rounded-2xl border border-cyan-500/30 shadow-2xl' : 'hidden'} lg:static lg:flex lg:col-span-4 xl:col-span-3 flex-col gap-3.5 p-4 overflow-y-auto border-l border-white/[0.06] bg-[#080c15]/95 lg:bg-[#080c15]/70 backdrop-blur-md`}>
+          {/* Liquid Glass Right Rail (responsive overlay on mobile via Voice button) */}
+          <aside className={`${mobileRailOpen ? 'flex fixed inset-x-2.5 bottom-3 top-16 z-50 rounded-3xl border border-cyan-400/30 shadow-2xl' : 'hidden'} lg:static lg:flex lg:col-span-4 xl:col-span-3 flex-col gap-3.5 p-3.5 sm:p-4 overflow-y-auto border-l border-white/[0.1] bg-[#080c15]/85 backdrop-blur-2xl`}>
             {/* 1. ZARA Voice Card */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0f1624]/85 p-4 space-y-3 text-xs shadow-lg shadow-black/20">
+            <div className="liquid-glass-card rounded-2xl p-4 space-y-3 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="font-semibold text-white flex items-center gap-1.5"><Volume2 className="w-3.5 h-3.5 text-cyan-400" /> ZARA Voice</h4>
                 <div className="flex items-center gap-1.5">
@@ -1285,7 +1309,7 @@ export default function JarvisDashboard({
             </div>
 
             {/* 2. Quick Controls */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0f1624]/85 p-4 space-y-3 shadow-lg shadow-black/20">
+            <div className="liquid-glass-card rounded-2xl p-4 space-y-3 text-xs">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-semibold text-white">Quick Controls</h4>
                 <button onClick={() => setTab('control')} className="text-[11px] text-cyan-400 hover:text-cyan-300 transition">All →</button>
@@ -1303,7 +1327,7 @@ export default function JarvisDashboard({
             </div>
 
             {/* 3. Recent Activity & Memory */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0f1624]/85 p-4 space-y-2.5 shadow-lg shadow-black/20">
+            <div className="liquid-glass-card rounded-2xl p-4 space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-semibold text-white flex items-center gap-1.5"><Activity className="w-3.5 h-3.5 text-cyan-400" /> Recent Activity</h4>
                 {onNavigate && (
@@ -1381,45 +1405,6 @@ export default function JarvisDashboard({
           )}
         </div>
       )}
-      {/* Liquid Glass Floating Dock */}
-      <div className="relative z-30 shrink-0 px-3 pb-2.5 pt-1 flex justify-center pointer-events-none bg-gradient-to-t from-[#06090f] via-[#06090f]/80 to-transparent">
-        <div className="pointer-events-auto inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 rounded-full border border-white/20 bg-white/[0.07] backdrop-blur-2xl shadow-[0_10px_36px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.28)] max-w-full overflow-x-auto">
-          {[
-            { id: 'command' as JarvisTab, label: 'JARVIS', Icon: MessageSquare },
-            { id: 'contacts' as JarvisTab, label: 'Contacts', Icon: BookUser },
-            { id: 'mobile' as JarvisTab, label: 'Mobile', Icon: Smartphone },
-            { id: 'whatsapp' as JarvisTab, label: 'WhatsApp', Icon: MessageCircle },
-            { id: 'screen' as JarvisTab, label: 'Screen', Icon: Eye },
-          ].map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-all ${
-                  active
-                    ? 'bg-gradient-to-r from-cyan-400/30 to-indigo-400/30 text-white border border-cyan-300/45 shadow-[0_0_18px_rgba(34,211,238,0.28),inset_0_1px_0_rgba(255,255,255,0.3)]'
-                    : 'text-slate-300 hover:text-white hover:bg-white/[0.08]'
-                }`}
-              >
-                <item.Icon className="w-3.5 h-3.5" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-          <button
-            onClick={onOrbClick}
-            title={phase === 'listening' ? 'Stop listening' : 'Tap to speak'}
-            className={`inline-flex items-center justify-center w-8 h-8 rounded-full border transition-all shrink-0 ${
-              phase === 'listening'
-                ? 'bg-emerald-400/30 border-emerald-300/60 text-emerald-200 animate-pulse shadow-[0_0_16px_rgba(52,211,153,0.45)]'
-                : 'bg-cyan-400/20 border-cyan-300/40 text-cyan-200 hover:bg-cyan-400/35'
-            }`}
-          >
-            {phase === 'listening' ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-          </button>
-        </div>
-      </div>
     </div>
   );
 }
