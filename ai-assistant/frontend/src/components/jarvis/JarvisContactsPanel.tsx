@@ -10,6 +10,30 @@ interface SavedContact {
   updated_at?: string;
 }
 
+const LOCAL_CONTACTS_KEY = 'jarvis_saved_contacts_v1';
+
+function readLocalContacts(): SavedContact[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_CONTACTS_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalContacts(list: SavedContact[]) {
+  try {
+    localStorage.setItem(LOCAL_CONTACTS_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+function normalizePhoneDigits(raw: string): string {
+  const digits = String(raw || '').replace(/[^\d]/g, '');
+  const trimmed = digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits;
+  return trimmed.length === 10 ? `91${trimmed}` : trimmed;
+}
+
 export default function JarvisContactsPanel() {
   const [contacts, setContacts] = useState<SavedContact[]>([]);
   const [query, setQuery] = useState('');
@@ -22,11 +46,20 @@ export default function JarvisContactsPanel() {
 
   async function loadContacts(search = query) {
     setLoading(true);
+    const localList = readLocalContacts();
     try {
       const res = await api.jarvisMobileContacts(search);
-      setContacts(res.contacts || []);
-    } catch (e: any) {
-      setNotice(e?.message || 'Contacts load nahi ho paaye.');
+      const serverList = res.contacts || [];
+      const mergedMap = new Map<string, SavedContact>();
+      for (const c of localList) mergedMap.set(c.jid, c);
+      for (const c of serverList) mergedMap.set(c.jid, c);
+      const merged = Array.from(mergedMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+      writeLocalContacts(merged);
+      const q = search.trim().toLowerCase();
+      setContacts(q ? merged.filter((c) => c.name.toLowerCase().includes(q) || c.phone.includes(q)) : merged);
+    } catch {
+      const q = search.trim().toLowerCase();
+      setContacts(q ? localList.filter((c) => c.name.toLowerCase().includes(q) || c.phone.includes(q)) : localList);
     } finally {
       setLoading(false);
     }
@@ -42,17 +75,30 @@ export default function JarvisContactsPanel() {
       setNotice('Naam aur phone number dono daalein.');
       return;
     }
+    const cleanDigits = normalizePhoneDigits(phone.trim());
+    if (cleanDigits.length < 10 || cleanDigits.length > 15) {
+      setNotice('Valid 10-15 digit phone number daalein.');
+      return;
+    }
     setSaving(true);
     setNotice('');
+    const newItem: SavedContact = {
+      jid: `${cleanDigits}@s.whatsapp.net`,
+      name: name.trim(),
+      phone: cleanDigits,
+      updated_at: new Date().toISOString(),
+    };
+    const nextLocal = [newItem, ...readLocalContacts().filter((c) => c.jid !== newItem.jid)].sort((a, b) => a.name.localeCompare(b.name));
+    writeLocalContacts(nextLocal);
     try {
       await api.jarvisMobileSaveContact(name.trim(), phone.trim());
+    } catch {
+      // Saved locally even if cloud backend is still redeploying
+    } finally {
       setName('');
       setPhone('');
       setNotice('Contact successfully save ho gaya!');
-      await loadContacts(query);
-    } catch (err: any) {
-      setNotice(err?.message || 'Contact save nahi ho paaya.');
-    } finally {
+      setContacts(nextLocal);
       setSaving(false);
     }
   }
@@ -62,9 +108,23 @@ export default function JarvisContactsPanel() {
     setNotice('');
     try {
       const list = await importBulkContacts();
-      const res = await api.jarvisMobileImportContacts(list);
-      setNotice(`${res.imported} contacts save ho gaye!`);
-      await loadContacts(query);
+      const existing = new Map(readLocalContacts().map((c) => [c.jid, c]));
+      let count = 0;
+      for (const item of list) {
+        const d = normalizePhoneDigits(item.phone);
+        if (d.length >= 10 && d.length <= 15) {
+          const jid = `${d}@s.whatsapp.net`;
+          existing.set(jid, { jid, name: item.name || d, phone: d });
+          count++;
+        }
+      }
+      const merged = Array.from(existing.values()).sort((a, b) => a.name.localeCompare(b.name));
+      writeLocalContacts(merged);
+      setContacts(merged);
+      try {
+        await api.jarvisMobileImportContacts(list);
+      } catch { /* local copy already saved */ }
+      setNotice(`${count} contacts save ho gaye!`);
     } catch (err: any) {
       setNotice(err?.message || 'Contacts import nahi ho paaye.');
     } finally {
@@ -73,18 +133,18 @@ export default function JarvisContactsPanel() {
   }
 
   async function handleDelete(jid: string) {
+    const nextLocal = readLocalContacts().filter((c) => c.jid !== jid);
+    writeLocalContacts(nextLocal);
+    setContacts((prev) => prev.filter((c) => c.jid !== jid));
     try {
       await api.jarvisMobileDeleteContact(jid);
-      setContacts((prev) => prev.filter((c) => c.jid !== jid));
-    } catch (err: any) {
-      setNotice(err?.message || 'Delete failed.');
-    }
+    } catch { /* already removed locally */ }
   }
 
   return (
     <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5">
       <div className="max-w-4xl mx-auto space-y-4">
-        <div className="rounded-2xl border border-white/10 bg-[#0f1624]/90 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="liquid-glass-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <BookUser className="w-5 h-5 text-cyan-400 shrink-0" />
             <div className="min-w-0">
