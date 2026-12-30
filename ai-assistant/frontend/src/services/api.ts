@@ -254,6 +254,9 @@ export const api = {
   jarvisWhatsappRemoveProtected: (jid: string) => json<{ ok: boolean; protectedChats: any[] }>(`/api/jarvis/whatsapp/protected/${encodeURIComponent(jid)}`, opts('DELETE')),
   jarvisWhatsappUrgent: () => json<{ alerts: any[] }>('/api/jarvis/whatsapp/urgent'),
   jarvisWhatsappAckUrgent: (id?: string) => json<{ ok: boolean; alerts: any[] }>('/api/jarvis/whatsapp/urgent/ack', opts('POST', { id })),
+  jarvisWhatsappAvailability: () => json<{ busy: boolean; note: string }>('/api/jarvis/whatsapp/availability'),
+  jarvisWhatsappSetAvailability: (busy: boolean, note: string) =>
+    json<{ ok: boolean; busy: boolean; note: string }>('/api/jarvis/whatsapp/availability', opts('POST', { busy, note })),
   jarvisHubConnections: () => json<{ connections: any[] }>('/api/jarvis/hub/connections'),
   jarvisHubSaveConnection: (payload: Record<string, unknown>) => json<any>('/api/jarvis/hub/connections', opts('POST', payload)),
   jarvisHubDisconnect: (provider: string) => json<any>(`/api/jarvis/hub/connections/${provider}`, opts('DELETE')),

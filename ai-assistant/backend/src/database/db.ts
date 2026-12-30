@@ -515,6 +515,8 @@ function initSchema(db: DatabaseSync): void {
     "ALTER TABLE users ADD COLUMN phone TEXT DEFAULT '';",
     'ALTER TABLE users ADD COLUMN chat_enabled INTEGER NOT NULL DEFAULT 1;',
     'ALTER TABLE users ADD COLUMN access_json TEXT NOT NULL DEFAULT \'{"jarvis":true,"voice":true,"whatsapp":true,"mobile":true,"coding":true,"research":true}\';',
+    'ALTER TABLE jarvis_settings ADD COLUMN busy_mode INTEGER NOT NULL DEFAULT 0;',
+    "ALTER TABLE jarvis_settings ADD COLUMN busy_note TEXT NOT NULL DEFAULT '';",
   ];
   for (const sql of safeAlters) {
     try { db.exec(sql); } catch { /* already exists */ }

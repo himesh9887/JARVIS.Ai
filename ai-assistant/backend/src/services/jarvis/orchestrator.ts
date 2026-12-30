@@ -10,7 +10,11 @@ import { assessSafety, registerRun, unregisterRun } from './security.js';
 import { callDesktopAgent, getDesktopAgentStatus, getUserDesktopPermissions } from './desktopBridge.js';
 import { collectSystemMetrics } from './systemMonitor.js';
 import { isVisionConfigured } from './screenAnalyzer.js';
-import { sendDirectWhatsAppViaBaileys } from './whatsappBridge.js';
+import {
+  parseLiveAvailabilityCommand,
+  sendDirectWhatsAppViaBaileys,
+  setUserLiveAvailability,
+} from './whatsappBridge.js';
 import { generateProjectDocumentationPdf } from './pdfDocs.js';
 import { getOrderPlatformMeta, parseOrderCommand, runOrderAssistant } from './orderAssistant.js';
 import { parseMobileOperatorIntent } from './mobileOperator.js';
@@ -725,6 +729,18 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
   const newlySavedMemories = autoSaveMemoriesFromPrompt(userId, opts.prompt);
   if (newlySavedMemories.length > 0) {
     logStep(runId, 'core', 'completed', `Saved ${newlySavedMemories.length} new memory fact(s)`, newlySavedMemories.map((m) => m.content).join('; '));
+  }
+
+  const availCmd = parseLiveAvailabilityCommand(opts.prompt);
+  if (availCmd) {
+    const updated = setUserLiveAvailability(userId, availCmd.action === 'set', availCmd.note);
+    const reply = updated.busy
+      ? `Samajh gaya! Maine memory mein save kar liya hai: **"${updated.note}"**. Ab WhatsApp par koi bhi message karega ya puchega ki kya kar rahe ho, toh main unhe yahi bata dunga.`
+      : 'Theek hai! Busy mode hata diya gaya hai aur memory update kar di hai — ab WhatsApp par normal replies jayenge.';
+    db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+    logStep(runId, 'core', 'completed', updated.busy ? 'Live Busy Status Saved' : 'Live Busy Status Cleared', updated.note);
+    unregisterRun(runId);
+    return getJarvisRun(userId, runId);
   }
 
   try {

@@ -172,6 +172,10 @@ async function draftReplyForIncoming(
       : '';
 
     const relationshipHint = detectSenderRelationship(senderName, incomingText);
+    const liveAvail = getUserLiveAvailability(userId);
+    const availBlock = liveAvail.busy
+      ? `\nCURRENT LIVE STATUS OF ${user?.display_name || 'the user'} (HIGHEST PRIORITY — MUST FOLLOW): ${user?.display_name || 'The user'} is currently BUSY (${liveAvail.note || 'no time right now, will talk later'}). Whatever the sender asks (e.g. "kya kar raha hai", "baat karni hai", "hi", "call karo"), politely tell them this exact current activity/busy status in a natural human way matching their relationship tone, and say they will talk/reply later once free!`
+      : '';
 
     const res = await generateWithFallback(
       userId,
@@ -181,6 +185,7 @@ async function draftReplyForIncoming(
           content:
             `You are drafting a WhatsApp reply on behalf of ${user?.display_name || 'the user'} via J.A.R.V.I.S.\n` +
             `DETECTED RELATIONSHIP RULE (MUST FOLLOW): ${relationshipHint}\n` +
+            availBlock +
             'MOOD, COMEDY & EMOTION MATCHING (Think & feel before replying!):\n' +
             '- If the sender is joking, teasing, doing comedy/mazaak-masti (😂, haha, lol, memes, funny banter): reply with witty, fun, playful banter matching their energy (while still respecting elders!).\n' +
             '- If the sender is emotional, sad, stressed, upset, or sharing personal feelings: reply with genuine empathy, care, and comforting human warmth—never cold or robotic.\n' +
@@ -200,10 +205,63 @@ async function draftReplyForIncoming(
       undefined,
       { onToken: () => {} }
     );
-    return res.content.replace(/^["']|["']$/g, '').trim() || 'Hello! Message mil gaya, main thodi der me reply karta hoon.';
+    return res.content.replace(/^["']|["']$/g, '').trim() || (liveAvail.busy ? `Abhi ${user?.display_name || 'Himesh'} busy hain (${liveAvail.note || 'baad mein baat karenge'}).` : 'Hello! Message mil gaya, main thodi der me reply karta hoon.');
   } catch {
+    const liveAvail = getUserLiveAvailability(userId);
+    if (liveAvail.busy) {
+      return `Abhi busy hoon (${liveAvail.note || 'baad mein baat karta hoon'}). Free hote hi reply karta hoon!`;
+    }
     return 'Hello! Message mil gaya, main thodi der me reply karta hoon.';
   }
+}
+
+export function getUserLiveAvailability(userId: string): { busy: boolean; note: string } {
+  try {
+    const row = getDb()
+      .prepare('SELECT busy_mode, busy_note FROM jarvis_settings WHERE user_id = ?')
+      .get(userId) as { busy_mode?: number; busy_note?: string } | undefined;
+    return { busy: Boolean(row?.busy_mode), note: String(row?.busy_note || '').trim() };
+  } catch {
+    return { busy: false, note: '' };
+  }
+}
+
+export function setUserLiveAvailability(userId: string, busy: boolean, note = ''): { busy: boolean; note: string } {
+  const db = getDb();
+  const cleanNote = busy ? String(note || 'Abhi busy hoon, baad mein baat karunga').trim().slice(0, 300) : '';
+  db.prepare(`
+    INSERT INTO jarvis_settings (user_id, busy_mode, busy_note, updated_at)
+    VALUES (?, ?, ?, datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET busy_mode = excluded.busy_mode, busy_note = excluded.busy_note, updated_at = datetime('now')
+  `).run(userId, busy ? 1 : 0, cleanNote);
+
+  db.prepare("DELETE FROM user_memory WHERE user_id = ? AND category = 'live_status'").run(userId);
+  if (busy && cleanNote) {
+    db.prepare('INSERT INTO user_memory (id, user_id, category, content) VALUES (?, ?, ?, ?)')
+      .run(newId('mem'), userId, 'live_status', `Current live status: User is busy — ${cleanNote}`);
+  }
+  writeAudit('jarvis.whatsapp.availability', { userId, details: { busy, note: cleanNote } });
+  return { busy, note: cleanNote };
+}
+
+export function parseLiveAvailabilityCommand(prompt: string): { action: 'set' | 'clear'; note: string } | null {
+  const raw = String(prompt || '').trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+
+  if (
+    /\b(free\s+ho\s+gaya|ab\s+(?:main\s+)?free\s+hoon|busy\s+mode\s+(?:off|band|disable|hata)|busy\s+hata|clear\s+busy|available\s+now|i\s+am\s+free\s+now)\b/i.test(lower) ||
+    /फ्री\s*हो\s*गया|अब\s*फ्री\s*हूँ|बिजी\s*मोड\s*(?:बंद|हटा)/.test(raw)
+  ) {
+    return { action: 'clear', note: '' };
+  }
+
+  const isAvailabilityIntent =
+    /\b(time\s+nahi\s+hai|bilkul\s+time\s+nahi|koi\s+(?:bhi\s+)?(?:mujhe\s+)?message\s+kare|koi\s+puche|sabko\s+bol\s+de(?:na)?|usko\s+bol\s+de(?:na)?|busy\s+mode\s+on|bol\s+dena\s+.*busy|abhi\s+(?:main\s+)?(?:payment|meeting|driving|drive|kaam|so)\s+kar\s+raha)\b/i.test(lower) ||
+    /(?:टाइम\s*नहीं\s*है|कोई\s*(?:भी\s*)?मैसेज\s*करे|कोई\s*पूछे|बोल\s*देना\s*.*बिजी|पेमेंट\s*कर\s*रहा|मीटिंग\s*में\s*हूँ)/.test(raw);
+
+  if (!isAvailabilityIntent) return null;
+  return { action: 'set', note: raw.slice(0, 260) };
 }
 
 export async function connectWhatsApp(userId: string): Promise<{ status: ConnState; qrDataUrl: string | null }> {

@@ -20,17 +20,23 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
   const [busyId, setBusyId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [errMsg, setErrMsg] = useState('');
+  const [availBusy, setAvailBusy] = useState(false);
+  const [availNote, setAvailNote] = useState('');
+  const [availSaving, setAvailSaving] = useState(false);
 
   async function refresh() {
     try {
-      const [st, ib, pr] = await Promise.all([
+      const [st, ib, pr, av] = await Promise.all([
         api.jarvisWhatsappStatus(),
         api.jarvisWhatsappInbox(),
         api.jarvisWhatsappProtected().catch(() => ({ protectedChats: [] })),
+        api.jarvisWhatsappAvailability().catch(() => ({ busy: false, note: '' })),
       ]);
       setWa(st);
       setInbox(ib.inbox || []);
       setProtectedChats(pr.protectedChats || []);
+      setAvailBusy(Boolean(av.busy));
+      if (av.note && !availNote) setAvailNote(av.note);
       onPendingChange?.(st.pendingCount || 0);
     } catch { /* ignore */ }
   }
@@ -203,6 +209,65 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
           >
             {wa?.autoReply ? 'Switch to: Ask Me First' : 'Enable Auto-Reply'}
           </button>
+        </div>
+      </div>
+
+      {/* Live Availability & Busy Memory ("Sabko bol dena busy hoon / payment kar raha hoon") */}
+      <div className="liquid-glass-card rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+              Live Availability &amp; Busy Memory
+            </h4>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Jo aap yahan ya JARVIS ko bolenge (e.g. "Payment kar raha hoon, baad mein baat karunga"), WhatsApp par sabko wahi reply milega.
+            </p>
+          </div>
+          <span className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full border ${
+            availBusy
+              ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+              : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300'
+          }`}>
+            {availBusy ? 'BUSY MODE ON' : 'AVAILABLE'}
+          </span>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            value={availNote}
+            onChange={(e) => setAvailNote(e.target.value)}
+            placeholder="e.g. Abhi busy hoon, payment kar raha hoon, baad mein baat karunga"
+            className="flex-1 min-w-0 rounded-xl bg-[#080c14]/90 border border-white/10 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+          />
+          <button
+            disabled={availSaving}
+            onClick={async () => {
+              setAvailSaving(true);
+              try {
+                const r = await api.jarvisWhatsappSetAvailability(true, availNote || 'Abhi busy hoon, baad mein baat karunga');
+                setAvailBusy(r.busy);
+                setAvailNote(r.note);
+              } finally { setAvailSaving(false); }
+            }}
+            className="rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold px-3.5 py-2 text-xs shrink-0"
+          >
+            Set Busy &amp; Save Memory
+          </button>
+          {availBusy && (
+            <button
+              disabled={availSaving}
+              onClick={async () => {
+                setAvailSaving(true);
+                try {
+                  const r = await api.jarvisWhatsappSetAvailability(false, '');
+                  setAvailBusy(r.busy);
+                  setAvailNote('');
+                } finally { setAvailSaving(false); }
+              }}
+              className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-semibold px-3 py-2 text-xs shrink-0"
+            >
+              Free Now
+            </button>
+          )}
         </div>
       </div>
 

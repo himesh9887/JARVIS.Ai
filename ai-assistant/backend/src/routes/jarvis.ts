@@ -29,11 +29,13 @@ import {
   approveAndSendWhatsAppReply,
   connectWhatsApp,
   disconnectWhatsApp,
+  getUserLiveAvailability,
   getWhatsAppStatus,
   listProtectedChats,
   listUrgentAlerts,
   listWhatsAppInbox,
   removeProtectedChat,
+  setUserLiveAvailability,
   setWhatsAppAutoReply,
   skipWhatsAppReply,
 } from '../services/jarvis/whatsappBridge.js';
@@ -760,6 +762,16 @@ jarvisRouter.get('/whatsapp/urgent', (req, res) => {
 jarvisRouter.post('/whatsapp/urgent/ack', (req, res) => {
   const id = typeof req.body?.id === 'string' ? req.body.id : undefined;
   res.json({ ok: true, alerts: ackUrgentAlert(req.user!.id, id) });
+});
+
+jarvisRouter.get('/whatsapp/availability', (req, res) => {
+  res.json(getUserLiveAvailability(req.user!.id));
+});
+
+jarvisRouter.post('/whatsapp/availability', (req, res) => {
+  const busy = Boolean(req.body?.busy);
+  const note = typeof req.body?.note === 'string' ? req.body.note : '';
+  res.json({ ok: true, ...setUserLiveAvailability(req.user!.id, busy, note) });
 });
 
 // ---- Connected Platforms Hub (Gmail, Google Calendar, LinkedIn, Facebook) ----
