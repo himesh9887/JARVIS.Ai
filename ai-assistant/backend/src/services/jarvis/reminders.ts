@@ -34,8 +34,10 @@ export function parseReminderCommand(prompt: string, userId?: string): ParsedRem
   if (!raw) return null;
   const lower = raw.toLowerCase();
 
+  const hasTimeUnit = /\b\d+(?:\.\d+)?\s*(?:sec|secs|second|seconds|min|mins|mint|mints|mnt|minute|minutes|hr|hrs|hour|hours|ghanta|ghante|मिनट|सेकंड|घंटे)\b/i.test(raw) || /\b\d{1,2}(?::\d{2})?\s*(?:am|pm|baje|बजे)\b/i.test(raw);
   const hasReminderIntent =
     /\b(yaad\s*dila|yaad\s*karwa|remind|reminder|alarm|timer|baad\b|mein\b|after\b|baje\b)\b/i.test(lower) ||
+    (hasTimeUnit && /\b(bolna|bol\s*dena|bata\s*dena|batana|kar\s*lena|call|kaam|meeting)\b/i.test(lower)) ||
     /याद\s*दिला|रिमाइंड|मिनट\s*(?:बाद|में)|घंटे\s*(?:बाद|में)|बजे/.test(raw);
   if (!hasReminderIntent) return null;
 
@@ -44,7 +46,7 @@ export function parseReminderCommand(prompt: string, userId?: string): ParsedRem
   let matchedTimeStr = '';
 
   const timeMatch =
-    raw.match(/(\d+(?:\.\d+)?)\s*(sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours|ghanta|ghante|मिनट|सेकंड|घंटे)\b/i);
+    raw.match(/(\d+(?:\.\d+)?)\s*(sec|secs|second|seconds|min|mins|mint|mints|mnt|minute|minutes|hr|hrs|hour|hours|ghanta|ghante|मिनट|सेकंड|घंटे)\b/i);
   if (timeMatch) {
     matchedTimeStr = timeMatch[0];
     const num = Number(timeMatch[1]);
@@ -86,7 +88,7 @@ export function parseReminderCommand(prompt: string, userId?: string): ParsedRem
   // Extract clean reminder task text
   const cleaned = raw
     .replace(matchedTimeStr, ' ')
-    .replace(/\b(kal|aaj|subah|shaam|raat|baad|mein|after|in|mujhe|mjhe|please|plz|yaad\s+dila\s*dena|yaad\s+dilana|yaad\s+dila\s*de|yaad\s+karwa\s*dena|remind\s+me(?:\s+to)?|set\s+(?:a\s+)?(?:reminder|timer)\s*(?:for|to)?|bata\s*dena|ka\s+timer|laga\s*de)\b/gi, ' ')
+    .replace(/\b(kal|aaj|subah|shaam|raat|baad|mein|after|in|mujhe|mjhe|please|plz|yaad\s+dila\s*dena|yaad\s+dilana|yaad\s+dila\s*de|yaad\s+karwa\s*dena|remind\s+me(?:\s+to)?|set\s+(?:a\s+)?(?:reminder|timer)\s*(?:for|to)?|bata\s*dena|bol\s*dena|bolna|ka\s+timer|laga\s*de)\b/gi, ' ')
     .replace(/याद\s*दिला\s*देना|याद\s*दिलाना|बाद|मुझे/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
