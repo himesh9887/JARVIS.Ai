@@ -35,33 +35,58 @@ export function parseReminderCommand(prompt: string, userId?: string): ParsedRem
   const lower = raw.toLowerCase();
 
   const hasReminderIntent =
-    /\b(yaad\s*dila|yaad\s*karwa|remind|reminder|alarm|timer|baad\s+.*(?:call|kaam|meeting|karna|karni|lena|leni|dena|jana|bata))\b/i.test(lower) ||
-    /याद\s*दिला|रिमाइंड|मिनट\s*बाद|घंटे\s*बाद/.test(raw);
+    /\b(yaad\s*dila|yaad\s*karwa|remind|reminder|alarm|timer|baad\b|mein\b|after\b|baje\b)\b/i.test(lower) ||
+    /याद\s*दिला|रिमाइंड|मिनट\s*(?:बाद|में)|घंटे\s*(?:बाद|में)|बजे/.test(raw);
   if (!hasReminderIntent) return null;
+
+  let delaySeconds = 0;
+  let humanDelay = '';
+  let matchedTimeStr = '';
 
   const timeMatch =
     raw.match(/(\d+(?:\.\d+)?)\s*(sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours|ghanta|ghante|मिनट|सेकंड|घंटे)\b/i);
-  if (!timeMatch) return null;
+  if (timeMatch) {
+    matchedTimeStr = timeMatch[0];
+    const num = Number(timeMatch[1]);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const unit = timeMatch[2].toLowerCase();
+    delaySeconds = Math.round(num * 60);
+    humanDelay = `${num} minute`;
+    if (/^(sec|secs|second|seconds|सेकंड)$/.test(unit)) {
+      delaySeconds = Math.max(5, Math.round(num));
+      humanDelay = `${num} second`;
+    } else if (/^(hr|hrs|hour|hours|ghanta|ghante|घंटे)$/.test(unit)) {
+      delaySeconds = Math.round(num * 3600);
+      humanDelay = `${num} hour`;
+    }
+  } else {
+    // Support clock time like "kal subah 9 baje" or "9:30 pm"
+    const clockMatch = raw.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|बजे)\b/i);
+    if (!clockMatch) return null;
+    matchedTimeStr = clockMatch[0];
+    let hr = Number(clockMatch[1]);
+    const min = Number(clockMatch[2] || 0);
+    const mer = clockMatch[3].toLowerCase();
+    if (mer === 'pm' && hr < 12) hr += 12;
+    if (mer === 'am' && hr === 12) hr = 0;
+    if (/shaam|raat|evening|night/i.test(lower) && hr < 12) hr += 12;
 
-  const num = Number(timeMatch[1]);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  const unit = timeMatch[2].toLowerCase();
-
-  let delaySeconds = Math.round(num * 60);
-  let humanDelay = `${num} minute`;
-  if (/^(sec|secs|second|seconds|सेकंड)$/.test(unit)) {
-    delaySeconds = Math.max(5, Math.round(num));
-    humanDelay = `${num} second`;
-  } else if (/^(hr|hrs|hour|hours|ghanta|ghante|घंटे)$/.test(unit)) {
-    delaySeconds = Math.round(num * 3600);
-    humanDelay = `${num} hour`;
+    const nowIst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const target = new Date(nowIst);
+    target.setHours(hr, min, 0, 0);
+    if (/kal|tomorrow/i.test(lower) || target.getTime() <= nowIst.getTime()) {
+      target.setDate(target.getDate() + 1);
+    }
+    delaySeconds = Math.max(10, Math.round((target.getTime() - nowIst.getTime()) / 1000));
+    humanDelay = `${clockMatch[1]}${clockMatch[2] ? `:${clockMatch[2]}` : ''} ${mer}`;
   }
-  delaySeconds = Math.min(delaySeconds, 24 * 3600);
+
+  delaySeconds = Math.min(delaySeconds, 48 * 3600);
 
   // Extract clean reminder task text
   const cleaned = raw
-    .replace(timeMatch[0], ' ')
-    .replace(/\b(baad|after|in|mujhe|mjhe|please|plz|yaad\s+dila\s*dena|yaad\s+dilana|yaad\s+dila\s*de|yaad\s+karwa\s*dena|remind\s+me(?:\s+to)?|set\s+(?:a\s+)?(?:reminder|timer)\s*(?:for|to)?|bata\s*dena)\b/gi, ' ')
+    .replace(matchedTimeStr, ' ')
+    .replace(/\b(kal|aaj|subah|shaam|raat|baad|mein|after|in|mujhe|mjhe|please|plz|yaad\s+dila\s*dena|yaad\s+dilana|yaad\s+dila\s*de|yaad\s+karwa\s*dena|remind\s+me(?:\s+to)?|set\s+(?:a\s+)?(?:reminder|timer)\s*(?:for|to)?|bata\s*dena|ka\s+timer|laga\s*de)\b/gi, ' ')
     .replace(/याद\s*दिला\s*देना|याद\s*दिलाना|बाद|मुझे/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

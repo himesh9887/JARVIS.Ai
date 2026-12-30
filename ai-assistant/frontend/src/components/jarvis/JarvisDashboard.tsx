@@ -669,7 +669,38 @@ export default function JarvisDashboard({
       } else if ((action as any)?.type === 'schedule_reminder' && (action as any)?.reminder?.id) {
         const rem = (action as any).reminder;
         const ms = Math.max(1000, Number(rem.due_at_ms) - Date.now());
-        setTimeout(() => { void checkDueReminders(); }, Math.min(ms, 24 * 3600 * 1000));
+        setTimeout(() => {
+          if (!announcedReminderRef.current.has(rem.id)) {
+            announcedReminderRef.current.add(rem.id);
+            setDueReminders((prev) => (prev.some((x) => x.id === rem.id) ? prev : [...prev, rem]));
+            playUrgentChime();
+            void speakText(`Bhai ${firstName}, aapka timer aur reminder complete ho gaya hai — ${rem.message}. Pehle yeh kaam kar lijiye!`);
+            if ('Notification' in window && Notification.permission === 'granted') {
+              new Notification('⏰ JARVIS Reminder', { body: rem.message });
+            }
+          }
+          void checkDueReminders();
+        }, Math.min(ms, 24 * 3600 * 1000));
+      } else if (!action && /\b(yaad\s*dila|remind|reminder|timer|alarm)\b/i.test(text)) {
+        const tm = text.match(/(\d+(?:\.\d+)?)\s*(sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours|ghanta|ghante)\b/i);
+        if (tm) {
+          const n = Number(tm[1]);
+          const u = tm[2].toLowerCase();
+          const secs = /^(sec|secs|second|seconds)$/.test(u) ? Math.max(5, Math.round(n)) : /^(hr|hrs|hour|hours|ghanta|ghante)$/.test(u) ? Math.round(n * 3600) : Math.round(n * 60);
+          const localId = `lrem_${Date.now()}`;
+          const localRem = { id: localId, message: text, contact_name: '', phone: '', due_at_ms: Date.now() + secs * 1000 };
+          setTimeout(() => {
+            if (!announcedReminderRef.current.has(localId)) {
+              announcedReminderRef.current.add(localId);
+              setDueReminders((prev) => [...prev, localRem]);
+              playUrgentChime();
+              void speakText(`Bhai ${firstName}, aapka timer aur reminder complete ho gaya hai — ${text}. Pehle yeh kaam kar lijiye!`);
+              if ('Notification' in window && Notification.permission === 'granted') {
+                new Notification('⏰ JARVIS Reminder', { body: text });
+              }
+            }
+          }, Math.min(secs * 1000, 24 * 3600 * 1000));
+        }
       } else if (action?.type === 'mobile_settings') {
         const isAndroid = /Android/i.test(navigator.userAgent);
         if (isAndroid) {
