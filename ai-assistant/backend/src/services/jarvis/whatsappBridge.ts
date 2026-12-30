@@ -234,6 +234,8 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
     browser: ['AURA JARVIS', 'Chrome', '126.0.0'],
     markOnlineOnConnect: false,
     syncFullHistory: true,
+    keepAliveIntervalMs: 25000,
+    retryRequestDelayMs: 2000,
   });
   session.sock = sock;
 
@@ -346,16 +348,30 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
         session.pushName = null;
         try { fs.rmSync(authDir, { recursive: true, force: true }); } catch { /* ignore */ }
       } else {
-        session.status = 'disconnected';
-        session.lastError = (lastDisconnect?.error as any)?.message || 'Connection closed';
-        if (!session.reconnecting) {
+        // Keep status as 'connecting' and auto-reconnect persistently whenever creds.json exists
+        const hasCreds = fs.existsSync(path.join(authDir, 'creds.json'));
+        session.status = hasCreds ? 'connecting' : 'disconnected';
+        session.lastError = (lastDisconnect?.error as any)?.message || 'Reconnecting WhatsApp...';
+        if (hasCreds && !session.reconnecting) {
           session.reconnecting = true;
-          setTimeout(() => {
-            session.reconnecting = false;
-            if (fs.existsSync(path.join(authDir, 'creds.json'))) {
-              void connectWhatsApp(userId).catch(() => {});
-            }
-          }, 3000);
+          const retry = (delayMs: number) => {
+            setTimeout(async () => {
+              session.reconnecting = false;
+              if (!fs.existsSync(path.join(authDir, 'creds.json'))) {
+                session.status = 'disconnected';
+                return;
+              }
+              try {
+                await connectWhatsApp(userId);
+              } catch {
+                if (!session.reconnecting) {
+                  session.reconnecting = true;
+                  retry(Math.min(delayMs * 2, 30000));
+                }
+              }
+            }, delayMs);
+          };
+          retry(3000);
         }
       }
     }
@@ -486,6 +502,9 @@ export async function disconnectWhatsApp(userId: string, logout = false): Promis
 export function getWhatsAppStatus(userId: string) {
   const db = getDb();
   const s = getOrCreateSession(userId);
+  if (s.status === 'disconnected' && !s.reconnecting && fs.existsSync(path.join(ensureAuthDir(userId), 'creds.json'))) {
+    void connectWhatsApp(userId).catch(() => {});
+  }
   const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
   const pendingCount = (db.prepare("SELECT COUNT(*) AS c FROM jarvis_whatsapp_inbox WHERE user_id = ? AND status = 'pending_approval'").get(userId) as { c: number }).c;
   return {

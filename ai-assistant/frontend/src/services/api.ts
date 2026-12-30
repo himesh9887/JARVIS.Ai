@@ -137,6 +137,8 @@ export const api = {
   // Admin
   adminStats: () => json<{ stats: any }>('/api/admin/stats'),
   adminUsers: (q = '') => json<{ users: any[] }>(`/api/admin/users?q=${encodeURIComponent(q)}`),
+  adminCreateUser: (payload: { display_name: string; email: string; password: string; role?: 'user' | 'admin' }) =>
+    json<{ user: any }>('/api/admin/users', opts('POST', payload)),
   adminUpdateUser: (id: string, payload: Record<string, unknown>) =>
     json<{ user: any }>(`/api/admin/users/${id}`, opts('PATCH', payload)),
   adminProviders: () => json<{ providers: any[]; models: any[] }>('/api/admin/providers'),
@@ -269,10 +271,14 @@ export interface AudioStreamResult {
 }
 
 async function fetchAudioStream(url: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<AudioStreamResult> {
-  const resp = await fetch(url, {
+  const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const storedToken = getStoredToken();
+  if (storedToken) headers['x-session-token'] = storedToken;
+  const resp = await fetch(fullUrl, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
     signal,
   });

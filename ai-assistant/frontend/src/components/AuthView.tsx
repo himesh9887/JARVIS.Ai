@@ -8,7 +8,6 @@ export default function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -18,7 +17,7 @@ export default function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
     setLoading(true);
     try {
       const res = mode === 'register'
-        ? await api.register(email, password, displayName, phone)
+        ? await api.register(email, password, displayName)
         : await api.login(email, password);
       onAuth(res.user);
     } catch (err: any) {
@@ -60,29 +59,17 @@ export default function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (
-            <>
-              <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Himesh Rajput"
-                  className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm outline-none focus:border-cyan-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">Contact Number</label>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91 98XXXXXXXX"
-                  className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm outline-none focus:border-cyan-500"
-                />
-              </div>
-            </>
+            <div>
+              <label className="block text-xs font-medium text-zinc-400 mb-1.5">Full Name</label>
+              <input
+                type="text"
+                required
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="Himesh Rajput"
+                className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm outline-none focus:border-cyan-500"
+              />
+            </div>
           )}
           <div>
             <label className="block text-xs font-medium text-zinc-400 mb-1.5">

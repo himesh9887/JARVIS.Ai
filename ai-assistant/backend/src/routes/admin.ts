@@ -4,7 +4,7 @@ import { getDb } from '../database/db.js';
 import { env } from '../config/env.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { writeAudit } from '../utils/audit.js';
-import { newId } from '../utils/crypto.js';
+import { hashPassword, newId } from '../utils/crypto.js';
 import { isProviderConfigured } from '../providers/aiOrchestrator.js';
 
 export const adminRouter = Router();
@@ -70,11 +70,40 @@ adminRouter.get('/users', (req, res) => {
   res.json({ users: rows });
 });
 
+adminRouter.post('/users', (req, res) => {
+  const schema = z.object({
+    display_name: z.string().min(1).max(80),
+    email: z.string().email(),
+    password: z.string().min(8).max(128),
+    role: z.enum(['user', 'admin']).default('user'),
+    plan: z.enum(['free', 'pro', 'enterprise']).default('free'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: 'Name, valid email, and password (min 8 chars) are required.' }); return; }
+  const db = getDb();
+  const email = parsed.data.email.trim().toLowerCase();
+  if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) {
+    res.status(409).json({ error: 'User with this email already exists.' });
+    return;
+  }
+  const userId = newId('usr');
+  const cleanName = parsed.data.display_name.trim();
+  db.prepare('INSERT INTO users (id, email, password_hash, display_name, phone, role, plan) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(userId, email, hashPassword(parsed.data.password), cleanName, '', parsed.data.role, parsed.data.plan);
+  db.prepare('INSERT INTO user_profiles (user_id) VALUES (?)').run(userId);
+  db.prepare('INSERT INTO subscriptions (id, user_id, plan, status) VALUES (?, ?, ?, ?)').run(newId('sub'), userId, parsed.data.plan, 'active');
+  writeAudit('admin.user_created', { userId: req.user!.id, resource: userId, details: { email, role: parsed.data.role } });
+  res.status(201).json({
+    user: db.prepare('SELECT id, email, display_name, role, plan, is_blocked, created_at FROM users WHERE id = ?').get(userId),
+  });
+});
+
 adminRouter.patch('/users/:id', (req, res) => {
   const schema = z.object({
     plan: z.enum(['free', 'pro', 'enterprise']).optional(),
     is_blocked: z.boolean().optional(),
     role: z.enum(['user', 'admin']).optional(),
+    password: z.string().min(8).max(128).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'Invalid update' }); return; }
@@ -82,7 +111,8 @@ adminRouter.patch('/users/:id', (req, res) => {
   if (parsed.data.plan) db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(parsed.data.plan, req.params.id);
   if (parsed.data.is_blocked !== undefined) db.prepare('UPDATE users SET is_blocked = ? WHERE id = ?').run(parsed.data.is_blocked ? 1 : 0, req.params.id);
   if (parsed.data.role) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(parsed.data.role, req.params.id);
-  writeAudit('admin.user_updated', { userId: req.user!.id, resource: req.params.id, details: parsed.data });
+  if (parsed.data.password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(parsed.data.password), req.params.id);
+  writeAudit('admin.user_updated', { userId: req.user!.id, resource: req.params.id, details: { ...parsed.data, password: parsed.data.password ? '[REDACTED]' : undefined } });
   res.json({ user: db.prepare('SELECT id, email, display_name, role, plan, is_blocked FROM users WHERE id = ?').get(req.params.id) });
 });
 

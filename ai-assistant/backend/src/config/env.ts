@@ -9,7 +9,7 @@ export const env = {
   port: Number(process.env.PORT || 4000),
   nodeEnv: process.env.NODE_ENV || 'development',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
-  sessionTtlHours: Number(process.env.SESSION_TTL_HOURS || 720),
+  sessionTtlHours: Number(process.env.SESSION_TTL_HOURS || 87600),
   cookieSecure: String(process.env.COOKIE_SECURE || 'false').toLowerCase() === 'true',
 
   sqlitePath: path.resolve(__dirname, '../../', process.env.SQLITE_PATH || './data/aura.db'),
