@@ -3,7 +3,7 @@ import {
   Mic, MicOff, Volume2, Square, Send, OctagonX, ShieldAlert, CheckCircle2, AlertCircle,
   Activity, Eye, Workflow, Home, Lock, Users, Radio, Monitor, MessageSquare,
   Volume1, VolumeX, Play, Sun, Moon, Camera, LockKeyhole, Sparkles, Brain,
-  Copy, Globe, Code2, Cpu, Smile, Youtube, MessageCircle, Link2,
+  Copy, Globe, Code2, Cpu, Smile, Youtube, MessageCircle, Link2, Smartphone,
 } from 'lucide-react';
 import { api, previewVoice, synthesizeTts } from '../../services/api';
 import { speakWithBrowserVoice, type VoiceGenderFilter } from '../../utils/browserVoice';
@@ -13,12 +13,13 @@ import JarvisVisualizer from './JarvisVisualizer';
 import JarvisSystemPanel from './JarvisSystemPanel';
 import JarvisWhatsAppPanel from './JarvisWhatsAppPanel';
 import JarvisConnectionsPanel from './JarvisConnectionsPanel';
+import JarvisMobileOperatorPanel from './JarvisMobileOperatorPanel';
 import { JarvisAutomationPanel, JarvisScreenPanel, JarvisSecurityPanel, JarvisSmartHomePanel, type GlobalScreenCtrl } from './JarvisExtraPanels';
 import type {
   AppView, JarvisAgentInfo, JarvisDesktopPermissions, JarvisPhase, JarvisRun, JarvisSettings, SystemMetrics, VoiceOption,
 } from '../../types';
 
-type JarvisTab = 'command' | 'whatsapp' | 'connections' | 'team' | 'control' | 'screen' | 'automation' | 'smarthome' | 'security';
+type JarvisTab = 'command' | 'mobile' | 'whatsapp' | 'connections' | 'team' | 'control' | 'screen' | 'automation' | 'smarthome' | 'security';
 
 interface ChatEntry {
   id: string;
@@ -506,6 +507,46 @@ export default function JarvisDashboard({
         } else {
           setNotice('Phone contact picker sirf Android Chrome par supported hai — direct number bolkar call karein.');
         }
+      } else if (action?.type === 'mobile_action' && action.mobileAction) {
+        const ma = action.mobileAction;
+        if (ma.type === 'OPEN_MAPS' && ma.deepLinkUrl) {
+          openUrlSafe(ma.deepLinkUrl, ma.label);
+          void api.jarvisMobileActionResult({ actionType: ma.type, label: ma.label, status: 'success' }).catch(() => {});
+        } else if (ma.type === 'PREPARE_SMS' && ma.deepLinkUrl) {
+          if (window.confirm(ma.confirmationReason || 'Open native SMS composer?')) {
+            window.location.href = ma.deepLinkUrl;
+            void api.jarvisMobileActionResult({ actionType: ma.type, label: ma.label, status: 'success' }).catch(() => {});
+          } else {
+            void api.jarvisMobileActionResult({ actionType: ma.type, label: ma.label, status: 'cancelled' }).catch(() => {});
+          }
+        } else if (ma.type === 'GET_LOCATION' && 'geolocation' in navigator) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const coords = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
+              setNotice(`Location: ${coords}`);
+              void api.jarvisMobileActionResult({ actionType: ma.type, label: ma.label, status: 'success', detail: coords }).catch(() => {});
+            },
+            (err) => {
+              setNotice(`Location denied/unavailable: ${err.message}`);
+              void api.jarvisMobileActionResult({ actionType: ma.type, label: ma.label, status: 'failed', detail: err.message }).catch(() => {});
+            }
+          );
+        } else if (ma.type === 'SET_TIMER' && ma.params?.seconds) {
+          const secs = Number(ma.params.seconds);
+          if (window.AuraAndroidBridge?.setTimer) {
+            window.AuraAndroidBridge.setTimer(secs, String(ma.params.message || 'JARVIS Timer'));
+          } else {
+            setTimeout(() => {
+              setNotice('⏰ JARVIS Timer finished!');
+              if ('Notification' in window && Notification.permission === 'granted') {
+                new Notification('JARVIS Timer', { body: 'Your timer is up!' });
+              }
+            }, Math.min(secs, 3600) * 1000);
+          }
+          void api.jarvisMobileActionResult({ actionType: ma.type, label: ma.label, status: 'success' }).catch(() => {});
+        } else {
+          setTab('mobile');
+        }
       } else if (action?.type === 'mobile_settings') {
         const isAndroid = /Android/i.test(navigator.userAgent);
         if (isAndroid) {
@@ -726,6 +767,7 @@ export default function JarvisDashboard({
 
   const tabs: Array<{ id: JarvisTab; label: string; Icon: any; badge?: string }> = [
     { id: 'command', label: 'Command', Icon: MessageSquare },
+    { id: 'mobile', label: 'Mobile', Icon: Smartphone },
     { id: 'whatsapp', label: 'WhatsApp', Icon: MessageCircle, badge: waPending > 0 ? String(waPending) : undefined },
     { id: 'connections', label: 'Connections', Icon: Link2 },
     { id: 'team', label: 'AI Team', Icon: Users, badge: String(agents.length || 13) },
@@ -1189,6 +1231,7 @@ export default function JarvisDashboard({
               ))}
             </div>
           )}
+          {tab === 'mobile' && <JarvisMobileOperatorPanel onRunPrompt={(p) => { setTab('command'); void executeCommand(p, true); }} />}
           {tab === 'whatsapp' && <div className="max-w-5xl mx-auto"><JarvisWhatsAppPanel onPendingChange={setWaPending} /></div>}
           {tab === 'connections' && <div className="max-w-6xl mx-auto"><JarvisConnectionsPanel /></div>}
           {tab === 'control' && <div className="max-w-5xl mx-auto"><JarvisSystemPanel onNotice={setNotice} /></div>}

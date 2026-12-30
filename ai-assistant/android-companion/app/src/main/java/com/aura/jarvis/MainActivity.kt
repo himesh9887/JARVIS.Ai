@@ -1,0 +1,220 @@
+package com.aura.jarvis
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.StatFs
+import android.provider.AlarmClock
+import android.provider.MediaStore
+import android.provider.Settings
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+
+    private val permLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Notify web UI so Permission Center updates immediately with real OS status
+        webView.post {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('visibilitychange'));", null)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        webView = WebView(this)
+        setContentView(webView)
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+        }
+        webView.webViewClient = WebViewClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                request?.grant(request.resources)
+            }
+        }
+        webView.addJavascriptInterface(AuraAndroidBridge(this), "AuraAndroidBridge")
+        webView.loadUrl(getString(R.string.aura_web_url))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('visibilitychange'));", null)
+        }
+    }
+
+    inner class AuraAndroidBridge(private val ctx: Context) {
+
+        private fun mapPermKey(key: String): String? = when (key) {
+            "microphone" -> Manifest.permission.RECORD_AUDIO
+            "camera" -> Manifest.permission.CAMERA
+            "location" -> Manifest.permission.ACCESS_FINE_LOCATION
+            "contacts" -> Manifest.permission.READ_CONTACTS
+            "notifications" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
+            "photos_media" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
+            "bluetooth" -> if (Build.VERSION.SDK_INT >= 31) Manifest.permission.BLUETOOTH_CONNECT else null
+            "calendar" -> Manifest.permission.READ_CALENDAR
+            "nearby_devices" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else null
+            else -> null
+        }
+
+        @JavascriptInterface
+        fun getPlatformVersion(): String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+
+        @JavascriptInterface
+        fun checkPermission(key: String): String {
+            val perm = mapPermKey(key) ?: return "granted"
+            val granted = ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
+            return if (granted) "granted" else "not_requested"
+        }
+
+        @JavascriptInterface
+        fun requestPermission(key: String) {
+            val perm = mapPermKey(key) ?: return
+            runOnUiThread { permLauncher.launch(perm) }
+        }
+
+        @JavascriptInterface
+        fun openAppSettings() {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+        }
+
+        @JavascriptInterface
+        fun isPackageInstalled(pkg: String): Boolean {
+            return try {
+                packageManager.getPackageInfo(pkg, 0)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun openApp(pkg: String): Boolean {
+            val launch = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(launch)
+            return true
+        }
+
+        @JavascriptInterface
+        fun openWhatsAppChat(phoneDigits: String, text: String, business: Boolean): Boolean {
+            val pkg = if (business) "com.whatsapp.w4b" else "com.whatsapp"
+            if (!isPackageInstalled(pkg)) return false
+            val url = if (phoneDigits.isNotBlank()) {
+                "https://api.whatsapp.com/send?phone=$phoneDigits&text=${Uri.encode(text)}"
+            } else {
+                "https://api.whatsapp.com/send?text=${Uri.encode(text)}"
+            }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            return true
+        }
+
+        @JavascriptInterface
+        fun openDialer(phone: String): Boolean {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            return true
+        }
+
+        @JavascriptInterface
+        fun prepareSms(phone: String, body: String): Boolean {
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phone")).apply {
+                putExtra("sms_body", body)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            return true
+        }
+
+        @JavascriptInterface
+        fun openCamera(): Boolean {
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            return true
+        }
+
+        @JavascriptInterface
+        fun openSettings(target: String): Boolean {
+            val action = when (target) {
+                "wifi" -> Settings.ACTION_WIFI_SETTINGS
+                "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                else -> Settings.ACTION_SETTINGS
+            }
+            ctx.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return true
+        }
+
+        @JavascriptInterface
+        fun setTimer(seconds: Int, label: String): Boolean {
+            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                putExtra(AlarmClock.EXTRA_MESSAGE, label)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            return true
+        }
+
+        @JavascriptInterface
+        fun getBatteryInfo(): String {
+            val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            return JSONObject().put("percent", pct).put("charging", bm.isCharging).toString()
+        }
+
+        @JavascriptInterface
+        fun getStorageInfo(): String {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            val totalMb = (stat.totalBytes / (1024 * 1024))
+            val freeMb = (stat.availableBytes / (1024 * 1024))
+            return JSONObject().put("totalMb", totalMb).put("freeMb", freeMb).toString()
+        }
+
+        @JavascriptInterface
+        fun isNotificationListenerEnabled(): Boolean {
+            val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: ""
+            return flat.contains(packageName)
+        }
+
+        @JavascriptInterface
+        fun openNotificationListenerSettings() {
+            ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+}

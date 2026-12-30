@@ -211,7 +211,7 @@ export interface JarvisRun {
   confirmation_type?: string | null;
   confirmation_payload?: { prompt?: string; reason?: string };
   client_action?: {
-    type: 'open_tab' | 'play_youtube' | 'stop_youtube' | 'start_screen_share' | 'stop_screen_share' | 'call_phone' | 'pick_contact_call' | 'mobile_settings';
+    type: 'open_tab' | 'play_youtube' | 'stop_youtube' | 'start_screen_share' | 'stop_screen_share' | 'call_phone' | 'pick_contact_call' | 'mobile_settings' | 'mobile_action';
     url?: string;
     label?: string;
     videoId?: string;
@@ -223,6 +223,16 @@ export interface JarvisRun {
     phone?: string;
     query?: string;
     setting?: string;
+    mobileAction?: {
+      id: string;
+      type: string;
+      label: string;
+      requiredPermissions: string[];
+      requiresConfirmation: boolean;
+      confirmationReason?: string;
+      params: Record<string, any>;
+      deepLinkUrl?: string;
+    };
   } | null;
   result: string;
   started_at: string;

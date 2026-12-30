@@ -7,6 +7,13 @@ import { writeAudit } from '../utils/audit.js';
 import { listConfiguredModels } from '../providers/aiOrchestrator.js';
 import { isElevenLabsConfigured } from '../services/elevenlabs.js';
 import { emergencyStopUser, listActiveRuns, stopRun } from '../services/jarvis/security.js';
+import {
+  buildWhatsAppDeepLink,
+  listMobileActionHistory,
+  parseMobileOperatorIntent,
+  recordMobileActionResult,
+  validateAndFormatPhone,
+} from '../services/jarvis/mobileOperator.js';
 import { callDesktopAgent, DEFAULT_DESKTOP_PERMISSIONS, getDesktopAgentStatus, getUserDesktopPermissions } from '../services/jarvis/desktopBridge.js';
 import { checkSingleMonitor, collectSystemMetrics } from '../services/jarvis/systemMonitor.js';
 import { analyzeScreenImage, isVisionConfigured } from '../services/jarvis/screenAnalyzer.js';
@@ -922,6 +929,45 @@ jarvisRouter.post('/hub/facebook/post', async (req, res) => {
   } catch (e: any) {
     res.status(400).json({ error: e?.message || 'Facebook post failed.' });
   }
+});
+
+// ---- Mobile Operator Structured Action Engine ----
+jarvisRouter.post('/mobile/parse', (req, res) => {
+  const prompt = String(req.body?.prompt || '').trim();
+  if (!prompt) { res.status(400).json({ error: 'Prompt is required.' }); return; }
+  const action = parseMobileOperatorIntent(prompt, req.user!.id);
+  res.json({ action });
+});
+
+jarvisRouter.post('/mobile/whatsapp-link', (req, res) => {
+  const phoneRaw = String(req.body?.phone || '').trim();
+  const message = String(req.body?.message || '').trim();
+  const business = Boolean(req.body?.business);
+  if (phoneRaw) {
+    const check = validateAndFormatPhone(phoneRaw);
+    if (!check.valid) { res.status(400).json({ error: check.error || 'Invalid phone number.' }); return; }
+    res.json({ ok: true, phone: check.e164, ...buildWhatsAppDeepLink(check.digits, message, business) });
+    return;
+  }
+  res.json({ ok: true, phone: '', ...buildWhatsAppDeepLink('', message, business) });
+});
+
+jarvisRouter.post('/mobile/action-result', (req, res) => {
+  const schema = z.object({
+    actionType: z.string().min(1).max(60),
+    label: z.string().min(1).max(180),
+    status: z.enum(['success', 'failed', 'blocked', 'cancelled']),
+    detail: z.string().max(600).optional(),
+    platform: z.string().max(30).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: 'Invalid mobile action result payload.' }); return; }
+  const entry = recordMobileActionResult(req.user!.id, parsed.data);
+  res.json({ ok: true, entry });
+});
+
+jarvisRouter.get('/mobile/history', (req, res) => {
+  res.json({ actions: listMobileActionHistory(req.user!.id) });
 });
 
 // ---- User-scoped JARVIS Audit Log ----

@@ -260,6 +260,11 @@ export const api = {
   jarvisHubAnalyzeCert: (imageDataUrl: string, notes?: string) => json<{ title: string; description: string; hashtags: string[]; postText: string }>('/api/jarvis/hub/linkedin/analyze-image', opts('POST', { imageDataUrl, notes })),
   jarvisHubPostLinkedIn: (postText: string, imageDataUrl?: string) => json<any>('/api/jarvis/hub/linkedin/post', opts('POST', { postText, imageDataUrl })),
   jarvisHubPostFacebook: (message: string) => json<any>('/api/jarvis/hub/facebook/post', opts('POST', { message })),
+  jarvisMobileWhatsappLink: (phone: string, message: string, business = false) =>
+    json<{ ok: boolean; phone: string; webUrl: string; nativeUri: string; androidPackage: string }>('/api/jarvis/mobile/whatsapp-link', opts('POST', { phone, message, business })),
+  jarvisMobileActionResult: (payload: { actionType: string; label: string; status: 'success' | 'failed' | 'blocked' | 'cancelled'; detail?: string; platform?: string }) =>
+    json<{ ok: boolean; entry: any }>('/api/jarvis/mobile/action-result', opts('POST', payload)),
+  jarvisMobileHistory: () => json<{ actions: any[] }>('/api/jarvis/mobile/history'),
 };
 
 export interface AudioStreamResult {

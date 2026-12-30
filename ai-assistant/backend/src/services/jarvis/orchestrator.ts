@@ -13,6 +13,7 @@ import { isVisionConfigured } from './screenAnalyzer.js';
 import { sendDirectWhatsAppViaBaileys } from './whatsappBridge.js';
 import { generateProjectDocumentationPdf } from './pdfDocs.js';
 import { getOrderPlatformMeta, parseOrderCommand, runOrderAssistant } from './orderAssistant.js';
+import { parseMobileOperatorIntent } from './mobileOperator.js';
 
 export interface SpecialistAgentDef {
   id: string;
@@ -571,7 +572,7 @@ export function hireSpecialistForPrompt(prompt: string, forcedAgentId?: string, 
     return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: 'Google Search → Browser Tab' };
   }
 
-  if (parseOrderCommand(prompt, userId) || parseWhatsAppCommand(prompt) || resolveMediaRequest(prompt) || resolveQuickControl(prompt) || resolveOpenTarget(prompt)) {
+  if (parseMobileOperatorIntent(prompt, userId) || parseOrderCommand(prompt, userId) || parseWhatsAppCommand(prompt) || resolveMediaRequest(prompt) || resolveQuickControl(prompt) || resolveOpenTarget(prompt)) {
     return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: 'Detected order/WhatsApp/media/app/website command' };
   }
   if (/\b(cpu|ram|disk|battery|network|system\s*status|system\s*health|uptime|dev\s*server|volume|brightness|mute|lock\s+pc|screenshot|screen\s+dekho)\b/.test(p)) {
@@ -822,6 +823,18 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
           : `**${label || 'Contact'}** ka number phone contacts se select karein, main turant call laga dunga.`;
         db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
           .run(reply, JSON.stringify({ client_action: action }), runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      // Structured Mobile Operator Intents (SMS draft, Camera, Gallery, Location, Maps, Timer, Calendar, Doc summarize)
+      const mobileIntent = parseMobileOperatorIntent(opts.prompt, userId);
+      if (mobileIntent) {
+        const reply = mobileIntent.requiresConfirmation
+          ? `**${mobileIntent.label}** taiyaar hai — confirm karne ke baad hi native app khulega.`
+          : `**${mobileIntent.label}** execute kar raha hoon...`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: 'mobile_action', mobileAction: mobileIntent } }), runId);
+        logStep(runId, 'desktop', 'completed', `Mobile action: ${mobileIntent.type}`, mobileIntent.label, Date.now() - t0);
         return getJarvisRun(userId, runId);
       }
 

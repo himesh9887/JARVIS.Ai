@@ -14,6 +14,7 @@ const { hireSpecialistForPrompt, parseWhatsAppCommand } = await import('../src/s
 const { extractMemoriesFromPrompt } = await import('../src/services/memoryExtractor.js');
 const { detectSenderRelationship, isUrgentWhatsAppMessage } = await import('../src/services/jarvis/whatsappBridge.js');
 const { parseOrderCommand } = await import('../src/services/jarvis/orderAssistant.js');
+const { parseMobileOperatorIntent, validateAndFormatPhone, buildWhatsAppDeepLink } = await import('../src/services/jarvis/mobileOperator.js');
 
 test('JARVIS smart router hires Desktop Agent for open youtube / apps and Friendly Companion for casual chat', () => {
   assert.equal(hireSpecialistForPrompt('open youtube').primaryAgentId, 'desktop');
@@ -98,6 +99,27 @@ test('WhatsApp relationship detector distinguishes family elders, Bhaiya, Sister
   assert.equal(detectSenderRelationship('Aman Dost', 'Kya scene hai').startsWith('FRIEND_BHAI'), true);
   assert.equal(isUrgentWhatsAppMessage('Bhai urgent Himesh se baat karni hai call karo'), true);
   assert.equal(isUrgentWhatsAppMessage('Good morning bhai'), false);
+});
+
+test('Mobile Operator validates E.164 phones, WhatsApp deep links, and structured intents', () => {
+  const p = validateAndFormatPhone('09887442586');
+  assert.equal(p.valid, true);
+  assert.equal(p.e164, '+919887442586');
+  const wa = buildWhatsAppDeepLink(p.digits, 'Namaste Boss', false);
+  assert.equal(wa.webUrl, 'https://wa.me/919887442586?text=Namaste%20Boss');
+  assert.equal(wa.androidPackage, 'com.whatsapp');
+
+  const sms = parseMobileOperatorIntent('send sms to 9887442586 hello bhai');
+  assert.equal(sms?.type, 'PREPARE_SMS');
+  assert.equal(sms?.requiresConfirmation, true);
+
+  const maps = parseMobileOperatorIntent('open maps India Gate');
+  assert.equal(maps?.type, 'OPEN_MAPS');
+  assert.equal(Boolean(maps?.deepLinkUrl?.includes('google.com/maps')), true);
+
+  const timer = parseMobileOperatorIntent('set a timer for 10 minutes');
+  assert.equal(timer?.type, 'SET_TIMER');
+  assert.equal(timer?.params.seconds, 600);
 });
 
 test('Order assistant detects Zomato, Swiggy, and Blinkit intents cleanly', () => {
