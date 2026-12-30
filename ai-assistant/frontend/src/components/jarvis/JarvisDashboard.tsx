@@ -264,9 +264,22 @@ export default function JarvisDashboard({
 
   async function checkDueReminders() {
     try {
-      const res = await api.jarvisReminders();
       const now = Date.now();
-      const due = (res?.reminders || []).filter((r) => r.due_at_ms <= now + 1500);
+      let serverList: Array<{ id: string; message: string; contact_name: string; phone: string; due_at_ms: number }> = [];
+      try {
+        const res = await api.jarvisReminders();
+        serverList = res?.reminders || [];
+      } catch { /* ignore if backend not updated yet */ }
+
+      let localList: Array<{ id: string; message: string; contact_name: string; phone: string; due_at_ms: number }> = [];
+      try {
+        const raw = localStorage.getItem('jarvis_local_reminders_v1');
+        localList = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(localList)) localList = [];
+      } catch { localList = []; }
+
+      const combined = [...serverList, ...localList];
+      const due = combined.filter((r) => r.due_at_ms <= now + 1500);
       setDueReminders(due);
       for (const rem of due) {
         if (rem?.id && !announcedReminderRef.current.has(rem.id)) {
@@ -535,6 +548,7 @@ export default function JarvisDashboard({
   async function executeCommand(textOverride?: string, speakReply = true, agentId?: string) {
     const text = (textOverride ?? input).trim();
     if (!text) return;
+    unlockMobileAudio();
     if (!textOverride) setInput('');
     setNotice('');
     stopPlayback();
@@ -689,17 +703,12 @@ export default function JarvisDashboard({
           const secs = /^(sec|secs|second|seconds)$/.test(u) ? Math.max(5, Math.round(n)) : /^(hr|hrs|hour|hours|ghanta|ghante)$/.test(u) ? Math.round(n * 3600) : Math.round(n * 60);
           const localId = `lrem_${Date.now()}`;
           const localRem = { id: localId, message: text, contact_name: '', phone: '', due_at_ms: Date.now() + secs * 1000 };
-          setTimeout(() => {
-            if (!announcedReminderRef.current.has(localId)) {
-              announcedReminderRef.current.add(localId);
-              setDueReminders((prev) => [...prev, localRem]);
-              playUrgentChime();
-              void speakText(`Bhai ${firstName}, aapka timer aur reminder complete ho gaya hai — ${text}. Pehle yeh kaam kar lijiye!`);
-              if ('Notification' in window && Notification.permission === 'granted') {
-                new Notification('⏰ JARVIS Reminder', { body: text });
-              }
-            }
-          }, Math.min(secs * 1000, 24 * 3600 * 1000));
+          try {
+            const raw = localStorage.getItem('jarvis_local_reminders_v1');
+            const arr = raw ? JSON.parse(raw) : [];
+            localStorage.setItem('jarvis_local_reminders_v1', JSON.stringify([...(Array.isArray(arr) ? arr : []), localRem].slice(-20)));
+          } catch {}
+          setTimeout(() => { void checkDueReminders(); }, Math.min(secs * 1000, 24 * 3600 * 1000));
         }
       } else if (action?.type === 'mobile_settings') {
         const isAndroid = /Android/i.test(navigator.userAgent);
@@ -1085,7 +1094,14 @@ export default function JarvisDashboard({
                 <button
                   onClick={async () => {
                     try {
-                      await api.jarvisAckReminder(rem.id);
+                      if (!rem.id.startsWith('lrem_')) await api.jarvisAckReminder(rem.id);
+                    } catch {}
+                    try {
+                      const raw = localStorage.getItem('jarvis_local_reminders_v1');
+                      const arr = raw ? JSON.parse(raw) : [];
+                      if (Array.isArray(arr)) {
+                        localStorage.setItem('jarvis_local_reminders_v1', JSON.stringify(arr.filter((x: any) => x.id !== rem.id)));
+                      }
                     } catch {}
                     setDueReminders((prev) => prev.filter((x) => x.id !== rem.id));
                   }}
