@@ -55,6 +55,8 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
         const val EXTRA_SENDER = "extra_sender"
         const val EXTRA_MESSAGE = "extra_message"
         const val EXTRA_ALERT_ID = "extra_alert_id"
+        const val EXTRA_IS_CALL = "extra_is_call"
+        const val EXTRA_IS_REMINDER = "extra_is_reminder"
 
         @Volatile
         var isRunning: Boolean = false
@@ -91,7 +93,9 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
                 val sender = intent.getStringExtra(EXTRA_SENDER) ?: "Kisi"
                 val message = intent.getStringExtra(EXTRA_MESSAGE) ?: "Urgent kaam hai"
                 val alertId = intent.getStringExtra(EXTRA_ALERT_ID) ?: "local_${System.currentTimeMillis()}"
-                triggerUrgentAlarm(alertId, sender, message)
+                val isCall = intent.getBooleanExtra(EXTRA_IS_CALL, false)
+                val isReminder = intent.getBooleanExtra(EXTRA_IS_REMINDER, false)
+                triggerUrgentAlarm(alertId, sender, message, isCall, isReminder)
             }
         }
         return START_STICKY
@@ -259,7 +263,7 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
                             seen.add(id)
                             changed = true
                             val msg = item.optString("message", "Scheduled Reminder")
-                            handler.post { triggerUrgentAlarm(id, "JARVIS Reminder", msg) }
+                            handler.post { triggerUrgentAlarm(id, "JARVIS Timer", msg, isCall = false, isReminder = true) }
                         }
                     }
                     if (changed) {
@@ -271,7 +275,13 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {}
     }
 
-    private fun triggerUrgentAlarm(alertId: String, sender: String, message: String) {
+    private fun triggerUrgentAlarm(
+        alertId: String,
+        sender: String,
+        message: String,
+        isCall: Boolean = false,
+        isReminder: Boolean = false
+    ) {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val userName = prefs.getString(KEY_USER_NAME, "Himesh")?.ifBlank { "Himesh" } ?: "Himesh"
 
@@ -280,13 +290,13 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             if (wakeLock?.isHeld != true) {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:UrgentWakeLock")
-                wakeLock?.acquire(20_000L)
+                wakeLock?.acquire(24_000L)
             }
         } catch (_: Exception) {}
 
-        // 2. Vibrate phone
+        // 2. Vibrate phone strongly
         try {
-            val pattern = longArrayOf(0, 600, 200, 600, 200, 800, 250, 600)
+            val pattern = longArrayOf(0, 700, 200, 700, 200, 900, 250, 700)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
                 vm.defaultVibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
@@ -297,13 +307,19 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
             }
         } catch (_: Exception) {}
 
-        // 3. Ringtone / Alarm sound
+        // 3. Looping Ringtone / Alarm sound (ducked briefly when TTS speaks so name is crystal clear)
         try {
             activeRingtone?.stop()
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            val uri = if (isReminder) {
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            } else {
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            }
             val rt = RingtoneManager.getRingtone(applicationContext, uri)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                rt?.isLooping = true
                 rt?.audioAttributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -313,9 +329,19 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
             rt?.play()
         } catch (_: Exception) {}
 
-        // 4. Speak Hindi/Hinglish urgent callout out loud after 2.2s ring lead-in
-        val speech = "$userName, $sender ka urgent message ya call aaya hai. Inko aapse urgent kaam hai, please baat karo!"
-        handler.postDelayed({ speakUrgent(speech) }, 2200L)
+        // 4. Pause ringtone briefly at 2.8s so TTS voice is crystal clear, then resume ring if needed
+        val speech = when {
+            isReminder -> "Bhai $userName, aapka timer aur reminder complete ho gaya hai — $message. Pehle yeh kaam kar lijiye!"
+            isCall -> "Bhai, $sender ka urgent call aa raha hai! Inko aapse urgent baat karni hai, pehle aap inse baat karo!"
+            else -> "Bhai, $sender ka urgent message aaya hai! Inko aapse urgent baat karni hai, pehle aap inse baat karo!"
+        }
+        handler.postDelayed({
+            try { activeRingtone?.stop() } catch (_: Exception) {}
+            speakUrgent(speech)
+        }, 2800L)
+        handler.postDelayed({
+            try { activeRingtone?.play() } catch (_: Exception) {}
+        }, 8500L)
 
         // 5. High-priority Lock-Screen Notification with Stop Ring action
         val openPending = PendingIntent.getActivity(

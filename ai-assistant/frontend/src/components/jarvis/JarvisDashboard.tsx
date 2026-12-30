@@ -221,21 +221,21 @@ export default function JarvisDashboard({
       const AC = window.AudioContext || (window as any).webkitAudioContext;
       if (!AC) return;
       const ctx = new AC();
-      const times = [0, 0.28, 0.56];
+      const times = [0, 0.28, 0.56, 0.9, 1.18, 1.46];
       times.forEach((offset) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'triangle';
-        osc.frequency.setValueAtTime(880, ctx.currentTime + offset);
-        osc.frequency.setValueAtTime(1174, ctx.currentTime + offset + 0.1);
-        gain.gain.setValueAtTime(0.28, ctx.currentTime + offset);
+        osc.frequency.setValueAtTime(932, ctx.currentTime + offset);
+        osc.frequency.setValueAtTime(1244, ctx.currentTime + offset + 0.11);
+        gain.gain.setValueAtTime(0.32, ctx.currentTime + offset);
         gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + offset + 0.24);
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start(ctx.currentTime + offset);
         osc.stop(ctx.currentTime + offset + 0.25);
       });
-      setTimeout(() => ctx.close().catch(() => {}), 1400);
+      setTimeout(() => ctx.close().catch(() => {}), 2200);
     } catch {
       // ignore audio context restrictions
     }
@@ -251,7 +251,7 @@ export default function JarvisDashboard({
           announcedUrgentRef.current.add(al.id);
           playUrgentChime();
           const sender = al.sender_name || al.sender_phone || 'Kisi';
-          void speakText(`${firstName}, ${sender} ka urgent message aaya hai. Unko aapse urgent kaam hai, please baat karo. Message: ${String(al.message || '').slice(0, 120)}`);
+          void speakText(`Bhai, ${sender} ka urgent message aaya hai! Inko aapse urgent baat karni hai, pehle aap inse baat karo. Message: ${String(al.message || '').slice(0, 120)}`);
           if ('Notification' in window && Notification.permission === 'granted') {
             new Notification(`🚨 URGENT: ${sender}`, { body: al.message });
           }
@@ -272,7 +272,7 @@ export default function JarvisDashboard({
         if (rem?.id && !announcedReminderRef.current.has(rem.id)) {
           announcedReminderRef.current.add(rem.id);
           playUrgentChime();
-          void speakText(`${firstName}, aapka reminder hai! Time ho gaya hai — ${rem.message}`);
+          void speakText(`Bhai ${firstName}, aapka timer aur reminder complete ho gaya hai — ${rem.message}. Pehle yeh kaam kar lijiye!`);
           if ('Notification' in window && Notification.permission === 'granted') {
             new Notification('⏰ JARVIS Reminder', { body: rem.message });
           }
