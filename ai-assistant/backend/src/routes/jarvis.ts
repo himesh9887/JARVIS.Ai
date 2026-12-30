@@ -791,7 +791,7 @@ jarvisRouter.get('/hub/connections', (req, res) => {
 
 jarvisRouter.post('/hub/connections', async (req, res) => {
   const schema = z.object({
-    provider: z.enum(['google', 'linkedin', 'facebook']),
+    provider: z.enum(['google', 'linkedin', 'facebook', 'instagram']),
     clientId: z.string().max(300).optional(),
     clientSecret: z.string().max(300).optional(),
     accessToken: z.string().max(4000).optional(),
@@ -812,7 +812,7 @@ jarvisRouter.post('/hub/connections', async (req, res) => {
 
 jarvisRouter.delete('/hub/connections/:provider', (req, res) => {
   const p = req.params.provider as HubProvider;
-  if (!['google', 'linkedin', 'facebook'].includes(p)) { res.status(400).json({ error: 'Invalid provider.' }); return; }
+  if (!['google', 'linkedin', 'facebook', 'instagram'].includes(p)) { res.status(400).json({ error: 'Invalid provider.' }); return; }
   disconnectHubProvider(req.user!.id, p);
   res.json({ ok: true });
 });

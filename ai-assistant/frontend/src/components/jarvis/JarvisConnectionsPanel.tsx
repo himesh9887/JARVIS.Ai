@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Mail, Calendar, Linkedin, Facebook, RefreshCw, Send, Sparkles, Upload,
+  Mail, Calendar, Linkedin, Facebook, Instagram, RefreshCw, Send, Sparkles, Upload,
   CheckCircle2, XCircle, Link2, ExternalLink, Plus,
 } from 'lucide-react';
 import { api } from '../../services/api';
@@ -21,6 +21,7 @@ export default function JarvisConnectionsPanel() {
     google: { clientId: '', clientSecret: '', accessToken: '', pageId: '' },
     linkedin: { clientId: '', clientSecret: '', accessToken: '', pageId: '' },
     facebook: { clientId: '', clientSecret: '', accessToken: '', pageId: '' },
+    instagram: { clientId: '', clientSecret: '', accessToken: '', pageId: '' },
   });
 
   // Unified inbox drafts
@@ -56,7 +57,7 @@ export default function JarvisConnectionsPanel() {
 
   useEffect(() => { void loadAll(); }, []);
 
-  async function saveAccount(provider: 'google' | 'linkedin' | 'facebook') {
+  async function saveAccount(provider: 'google' | 'linkedin' | 'facebook' | 'instagram') {
     setBusy(true); setErr(''); setMsg('');
     try {
       const f = forms[provider];
@@ -150,11 +151,12 @@ export default function JarvisConnectionsPanel() {
 
       {/* 1. ACCOUNTS */}
       {sub === 'accounts' && (
-        <div className="grid md:grid-cols-3 gap-4">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {([
             { id: 'google', name: 'Google (Gmail + Calendar)', Icon: Mail, color: 'text-rose-300', oauth: true, note: 'OAuth Client ID/Secret ya Access Token daalein.' },
             { id: 'linkedin', name: 'LinkedIn', Icon: Linkedin, color: 'text-sky-300', oauth: true, note: 'OAuth (openid profile w_member_social) ya Access Token.' },
             { id: 'facebook', name: 'Facebook Page', Icon: Facebook, color: 'text-indigo-300', oauth: false, note: 'Meta Page ID aur Page Access Token daalein.' },
+            { id: 'instagram', name: 'Instagram DM Auto-Reply', Icon: Instagram, color: 'text-pink-400', oauth: false, note: 'IG Business / Page ID aur Meta Access Token daalein.' },
           ] as const).map((p) => {
             const st = connections.find((c) => c.provider === p.id);
             const f = forms[p.id];
@@ -192,13 +194,34 @@ export default function JarvisConnectionsPanel() {
                     />
                   </>
                 )}
-                {p.id === 'facebook' && (
+                {(p.id === 'facebook' || p.id === 'instagram') && (
                   <input
                     value={f.pageId}
-                    onChange={(e) => setForms((prev) => ({ ...prev, facebook: { ...prev.facebook, pageId: e.target.value } }))}
-                    placeholder="Facebook Page ID"
+                    onChange={(e) => setForms((prev) => ({ ...prev, [p.id]: { ...prev[p.id], pageId: e.target.value } }))}
+                    placeholder={p.id === 'instagram' ? 'Instagram Business / Page ID' : 'Facebook Page ID'}
                     className="w-full rounded-xl bg-[#080c14] border border-white/10 px-3 py-1.5 text-[11px] text-white outline-none"
                   />
+                )}
+                {p.id === 'instagram' && (
+                  <label className="flex items-center justify-between gap-2 rounded-xl border border-pink-500/25 bg-pink-500/10 px-3 py-1.5 text-[11px] text-pink-200">
+                    <span>DM Auto-Reply</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(st?.autoReply)}
+                      onChange={async (e) => {
+                        setBusy(true);
+                        try {
+                          await api.jarvisHubSaveConnection({ provider: 'instagram', autoReply: e.target.checked });
+                          setMsg(`Instagram DM Auto-Reply ${e.target.checked ? 'ON' : 'OFF'} ho gaya.`);
+                          await loadAll();
+                        } catch (err: any) {
+                          setErr(err?.message || 'Toggle failed.');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    />
+                  </label>
                 )}
                 <input
                   type="password"

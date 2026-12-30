@@ -4,7 +4,7 @@ import { writeAudit } from '../../utils/audit.js';
 import { generateWithFallback } from '../../providers/aiOrchestrator.js';
 import { analyzeScreenImage } from './screenAnalyzer.js';
 
-export type HubProvider = 'google' | 'linkedin' | 'facebook';
+export type HubProvider = 'google' | 'linkedin' | 'facebook' | 'instagram';
 
 interface ConnRow {
   id: string;
@@ -52,7 +52,7 @@ function upsertConn(userId: string, provider: HubProvider, patch: { status?: str
 }
 
 export function listConnectionsStatus(userId: string) {
-  const providers: HubProvider[] = ['google', 'linkedin', 'facebook'];
+  const providers: HubProvider[] = ['google', 'linkedin', 'facebook', 'instagram'];
   return providers.map((p) => {
     const { row, creds } = getConn(userId, p);
     return {
@@ -111,6 +111,16 @@ export async function saveConnectionCredentials(
     const info = (await r.json()) as any;
     if (info.id && !clean.pageId) clean.pageId = String(info.id);
     accountLabel = info.name || `Page ${clean.pageId}`;
+    status = 'connected';
+  } else if (provider === 'instagram' && clean.accessToken) {
+    const target = clean.pageId || 'me';
+    const r = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(target)}?fields=id,username,name&access_token=${encodeURIComponent(clean.accessToken)}`, {
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!r.ok) throw new Error('Instagram access token or IG/Page ID is invalid.');
+    const info = (await r.json()) as any;
+    if (info.id && !clean.pageId) clean.pageId = String(info.id);
+    accountLabel = info.username ? `@${info.username}` : (info.name || `IG ${clean.pageId}`);
     status = 'connected';
   } else if (clean.clientId && clean.clientSecret) {
     status = 'oauth_ready';
@@ -352,6 +362,55 @@ export async function syncSocialInbox(userId: string) {
     }
   }
 
+  // 3. Sync Instagram DM Conversations if Instagram connected (with optional Auto-Reply!)
+  const igConn = getConn(userId, 'instagram');
+  if (igConn.row?.status === 'connected' && igConn.creds.accessToken && igConn.creds.pageId) {
+    const igUrl = `https://graph.facebook.com/v20.0/${encodeURIComponent(igConn.creds.pageId)}/conversations?platform=instagram&fields=id,updated_time,messages.limit(1){id,from,message}&limit=6&access_token=${encodeURIComponent(igConn.creds.accessToken)}`;
+    const igRes = await fetch(igUrl, { signal: AbortSignal.timeout(8000) });
+    if (igRes.ok) {
+      const igJson = (await igRes.json()) as any;
+      for (const conv of igJson.data || []) {
+        const latest = conv?.messages?.data?.[0];
+        if (!latest?.id || !latest?.message) continue;
+        if (String(latest?.from?.id || '') === igConn.creds.pageId) continue;
+        const exists = db.prepare("SELECT id FROM jarvis_social_inbox WHERE user_id = ? AND platform = 'instagram' AND external_id = ?").get(userId, latest.id);
+        if (exists) continue;
+        const senderName = String(latest?.from?.username || latest?.from?.name || 'Instagram User');
+        const senderHandle = String(latest?.from?.id || '');
+        const drafted = await draftLanguageMatchedReply(userId, 'Instagram', senderName, '', latest.message);
+        let status = 'pending_approval';
+        let finalReply = '';
+        let errorMsg = '';
+
+        if (igConn.row.auto_reply === 1 && senderHandle) {
+          try {
+            const sendRes = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(igConn.creds.pageId)}/messages?access_token=${encodeURIComponent(igConn.creds.accessToken)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ recipient: { id: senderHandle }, message: { text: drafted.reply } }),
+              signal: AbortSignal.timeout(8000),
+            });
+            if (sendRes.ok) {
+              status = 'sent';
+              finalReply = drafted.reply;
+            } else {
+              const errD = (await sendRes.json().catch(() => ({}))) as any;
+              errorMsg = errD?.error?.message || 'Instagram auto-reply failed.';
+            }
+          } catch (e: any) {
+            errorMsg = e?.message || 'Instagram auto-reply error.';
+          }
+        }
+
+        db.prepare(`
+          INSERT INTO jarvis_social_inbox (id, user_id, platform, external_id, thread_id, sender_name, sender_handle, subject, incoming_text, detected_language, suggested_reply, final_reply, status, error)
+          VALUES (?, ?, 'instagram', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)
+        `).run(newId('soc'), userId, latest.id, conv.id, senderName, senderHandle, latest.message, drafted.lang, drafted.reply, finalReply, status, errorMsg);
+        synced++;
+      }
+    }
+  }
+
   return { synced, inbox: listSocialInbox(userId) };
 }
 
@@ -433,6 +492,19 @@ export async function approveSocialInboxItem(userId: string, id: string, customR
     });
     const d = (await r.json()) as any;
     if (!r.ok) throw new Error(d?.error?.message || 'Facebook reply failed.');
+  } else if (row.platform === 'instagram') {
+    const ig = getConn(userId, 'instagram');
+    if (ig.row?.status !== 'connected' || !ig.creds.accessToken || !ig.creds.pageId) {
+      throw new Error('Instagram is not connected.');
+    }
+    const r = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(ig.creds.pageId)}/messages?access_token=${encodeURIComponent(ig.creds.accessToken)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipient: { id: row.sender_handle }, message: { text: replyText } }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const d = (await r.json()) as any;
+    if (!r.ok) throw new Error(d?.error?.message || 'Instagram reply failed.');
   }
 
   db.prepare("UPDATE jarvis_social_inbox SET final_reply = ?, status = 'sent', error = '', replied_at = datetime('now') WHERE id = ?").run(replyText, id);
