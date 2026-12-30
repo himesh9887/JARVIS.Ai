@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -413,6 +415,20 @@ class MainActivity : AppCompatActivity() {
                 true
             } catch (_: Exception) {
                 openAppSettings()
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun setTorch(enabled: Boolean): Boolean {
+            return try {
+                val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                val camId = cm.cameraIdList.firstOrNull { id ->
+                    cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                } ?: return false
+                cm.setTorchMode(camId, enabled)
+                true
+            } catch (_: Exception) {
                 false
             }
         }

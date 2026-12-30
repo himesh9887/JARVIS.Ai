@@ -353,7 +353,27 @@ export default function App() {
   async function startGlobalScreenShare(enableAutoWatch = true, enableAutoReturn = false) {
     setScreenError('');
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      setScreenError('Live screen sharing needs Chrome, Edge, or Firefox on localhost/HTTPS.');
+      // Mobile browsers don't support getDisplayMedia — open Screenshot / Screen Photo picker so user can share any screen immediately!
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = () => {
+        const file = input.files?.[0];
+        if (!file) {
+          setScreenError('Mobile browser live screen share support nahi karta — screenshot select karke analyze kar sakte hain.');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          if (dataUrl) {
+            setScreenSharing(true);
+            void analyzeScreenFrame(dataUrl, 'provided_image');
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+      input.click();
       return;
     }
     try {

@@ -12,6 +12,7 @@ import {
   openNativeSettings,
   requestAllMobilePermissions,
   requestMobilePermission,
+  setMobileTorch,
   type MobilePermissionInfo,
 } from '../../utils/nativeBridge';
 
@@ -428,6 +429,26 @@ export default function JarvisMobileOperatorPanel({
             <button onClick={() => openNativeSettings('wifi')} className="rounded-xl border border-white/15 px-2.5 py-1.5 inline-flex items-center gap-1"><Wifi className="w-3 h-3 text-cyan-300" /> Wi-Fi Settings</button>
             <button onClick={() => openNativeSettings('bluetooth')} className="rounded-xl border border-white/15 px-2.5 py-1.5 inline-flex items-center gap-1"><Bluetooth className="w-3 h-3 text-indigo-300" /> Bluetooth</button>
             <button onClick={() => onRunPrompt('set a timer for 5 minutes')} className="rounded-xl border border-white/15 px-2.5 py-1.5 inline-flex items-center gap-1"><Clock className="w-3 h-3 text-amber-300" /> 5m Timer</button>
+            <button
+              onClick={async () => {
+                const ok = await setMobileTorch(true);
+                setPermNotice(ok ? 'Mobile Torch ON ho gayi hai!' : 'Torch ON karne ke liye Camera permission ya Android Companion App chahiye.');
+                await logAction('SET_TORCH', 'Torch ON', ok ? 'success' : 'failed');
+              }}
+              className="rounded-xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1.5 text-amber-200 font-semibold"
+            >
+              Torch ON
+            </button>
+            <button
+              onClick={async () => {
+                const ok = await setMobileTorch(false);
+                setPermNotice(ok ? 'Mobile Torch OFF ho gayi hai.' : 'Torch OFF nahi ho paayi.');
+                await logAction('SET_TORCH', 'Torch OFF', ok ? 'success' : 'failed');
+              }}
+              className="rounded-xl border border-white/15 px-2.5 py-1.5 text-slate-200"
+            >
+              Torch OFF
+            </button>
           </div>
           {locationResult && <div className="text-[11px] font-mono text-cyan-200">{locationResult}</div>}
         </div>

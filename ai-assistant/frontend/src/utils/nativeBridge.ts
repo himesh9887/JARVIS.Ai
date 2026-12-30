@@ -51,6 +51,7 @@ export interface AuraAndroidBridgeInterface {
   playBackgroundMedia?: (embedUrl: string, title: string, channel: string) => boolean;
   stopBackgroundMedia?: () => boolean;
   requestIgnoreBatteryOptimizations?: () => boolean;
+  setTorch?: (enabled: boolean) => boolean;
 }
 
 declare global {
@@ -233,4 +234,66 @@ export function openNativeSettings(target = 'app') {
     return true;
   }
   return false;
+}
+
+let webTorchStream: MediaStream | null = null;
+
+export async function setMobileTorch(enabled: boolean): Promise<boolean> {
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  if (bridge?.setTorch) {
+    return Boolean(bridge.setTorch(enabled));
+  }
+  try {
+    if (!enabled) {
+      if (webTorchStream) {
+        const track = webTorchStream.getVideoTracks()[0];
+        if (track && 'applyConstraints' in track) {
+          await track.applyConstraints({ advanced: [{ torch: false }] } as any).catch(() => {});
+        }
+        webTorchStream.getTracks().forEach((t) => t.stop());
+        webTorchStream = null;
+      }
+      return true;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) return false;
+    webTorchStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const track = webTorchStream.getVideoTracks()[0];
+    if (!track) return false;
+    await track.applyConstraints({ advanced: [{ torch: true }] } as any);
+    return true;
+  } catch {
+    if (webTorchStream) {
+      webTorchStream.getTracks().forEach((t) => t.stop());
+      webTorchStream = null;
+    }
+    return false;
+  }
+}
+
+export function openDialerSafe(phone: string): boolean {
+  const cleaned = String(phone || '').replace(/[^\d+]/g, '');
+  if (!cleaned) return false;
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  if (bridge?.openDialer) return Boolean(bridge.openDialer(cleaned));
+  window.location.href = `tel:${cleaned}`;
+  return true;
+}
+
+export function prepareSmsSafe(phone: string, body = ''): boolean {
+  const cleaned = String(phone || '').replace(/[^\d+]/g, '');
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  if (bridge?.prepareSms) return Boolean(bridge.prepareSms(cleaned, body));
+  window.location.href = `sms:${cleaned}${body ? `?body=${encodeURIComponent(body)}` : ''}`;
+  return true;
+}
+
+export function openWhatsAppChatSafe(phoneDigits: string, text = '', business = false): boolean {
+  const digits = String(phoneDigits || '').replace(/[^\d]/g, '');
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  if (bridge?.openWhatsAppChat) return Boolean(bridge.openWhatsAppChat(digits, text, business));
+  const url = digits
+    ? `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`
+    : `https://wa.me/${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+  window.open?.(url, '_blank', 'noopener,noreferrer');
+  return true;
 }

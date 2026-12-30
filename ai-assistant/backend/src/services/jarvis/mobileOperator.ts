@@ -18,6 +18,7 @@ export type MobileActionType =
   | 'CREATE_CALENDAR_EVENT'
   | 'SET_TIMER'
   | 'OPEN_SETTINGS'
+  | 'SET_TORCH'
   | 'SEARCH_WEB'
   | 'READ_SELECTED_DOCUMENT'
   | 'SUMMARIZE_DOCUMENT';
@@ -99,6 +100,19 @@ export function parseMobileOperatorIntent(prompt: string, userId?: string): Mobi
       confirmationReason: 'Confirm before opening native SMS composer.',
       params: { phone: phoneRes.e164, body },
       deepLinkUrl: smsUri,
+    };
+  }
+
+  // 2.5 Torch / Flashlight ON & OFF
+  if (/\b(torch|flashlight|flash\s*light)\b/i.test(lower) || /टॉर्च|फ्लैश/.test(raw)) {
+    const turnOff = /\b(off|band|close|stop|disable)\b/i.test(lower) || /बंद|ऑफ/.test(raw);
+    return {
+      id,
+      type: 'SET_TORCH',
+      label: turnOff ? 'Turn OFF Mobile Torch' : 'Turn ON Mobile Torch',
+      requiredPermissions: ['camera'],
+      requiresConfirmation: false,
+      params: { enabled: !turnOff },
     };
   }
 

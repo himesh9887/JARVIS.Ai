@@ -3,23 +3,25 @@ import {
   Mic, MicOff, Volume2, Square, Send, OctagonX, ShieldAlert, CheckCircle2, AlertCircle,
   Activity, Eye, Workflow, Home, Lock, Users, Radio, Monitor, MessageSquare,
   Volume1, VolumeX, Play, Sun, Moon, Camera, LockKeyhole, Sparkles, Brain,
-  Copy, Globe, Code2, Cpu, Smile, Youtube, MessageCircle, Link2, Smartphone,
+  Copy, Globe, Code2, Cpu, Smile, Youtube, MessageCircle, Link2, Smartphone, BookUser,
 } from 'lucide-react';
 import { api, previewVoice, synthesizeTts } from '../../services/api';
 import { speakWithBrowserVoice, type VoiceGenderFilter } from '../../utils/browserVoice';
 import { toHinglish } from '../../utils/hinglish';
+import { setMobileTorch } from '../../utils/nativeBridge';
 import MarkdownBlock from '../MarkdownBlock';
 import JarvisVisualizer from './JarvisVisualizer';
 import JarvisSystemPanel from './JarvisSystemPanel';
 import JarvisWhatsAppPanel from './JarvisWhatsAppPanel';
 import JarvisConnectionsPanel from './JarvisConnectionsPanel';
 import JarvisMobileOperatorPanel from './JarvisMobileOperatorPanel';
+import JarvisContactsPanel from './JarvisContactsPanel';
 import { JarvisAutomationPanel, JarvisScreenPanel, JarvisSecurityPanel, JarvisSmartHomePanel, type GlobalScreenCtrl } from './JarvisExtraPanels';
 import type {
   AppView, JarvisAgentInfo, JarvisDesktopPermissions, JarvisPhase, JarvisRun, JarvisSettings, SystemMetrics, VoiceOption,
 } from '../../types';
 
-type JarvisTab = 'command' | 'mobile' | 'whatsapp' | 'connections' | 'team' | 'control' | 'screen' | 'automation' | 'smarthome' | 'security';
+type JarvisTab = 'command' | 'contacts' | 'mobile' | 'whatsapp' | 'connections' | 'team' | 'control' | 'screen' | 'automation' | 'smarthome' | 'security';
 
 interface ChatEntry {
   id: string;
@@ -607,6 +609,11 @@ export default function JarvisDashboard({
             }, Math.min(secs, 3600) * 1000);
           }
           void api.jarvisMobileActionResult({ actionType: ma.type, label: ma.label, status: 'success' }).catch(() => {});
+        } else if (ma.type === 'SET_TORCH') {
+          const enabled = Boolean(ma.params?.enabled);
+          const ok = await setMobileTorch(enabled);
+          setNotice(ok ? `Mobile Torch ${enabled ? 'ON' : 'OFF'} ho gayi hai!` : 'Torch control ke liye Camera permission ya Android Companion App chahiye.');
+          void api.jarvisMobileActionResult({ actionType: ma.type, label: ma.label, status: ok ? 'success' : 'failed' }).catch(() => {});
         } else {
           setTab('mobile');
         }
@@ -830,6 +837,7 @@ export default function JarvisDashboard({
 
   const tabs: Array<{ id: JarvisTab; label: string; Icon: any; badge?: string }> = [
     { id: 'command', label: 'Command', Icon: MessageSquare },
+    { id: 'contacts', label: 'Contacts', Icon: BookUser },
     { id: 'mobile', label: 'Mobile', Icon: Smartphone },
     { id: 'whatsapp', label: 'WhatsApp', Icon: MessageCircle, badge: waPending > 0 ? String(waPending) : undefined },
     { id: 'connections', label: 'Connections', Icon: Link2 },
@@ -981,58 +989,57 @@ export default function JarvisDashboard({
       {/* ==================== COMMAND CENTER ==================== */}
       {tab === 'command' && (
         <div className="flex-1 min-h-0 min-w-0 w-full grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
-          {/* Main Column */}
+          {/* Main Column: Fixed Compact Hero at top + Instagram-style scrollable Chat + Fixed Composer at bottom */}
           <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0 min-w-0 w-full">
-            <div className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 px-3 sm:px-4 md:px-7 py-4 sm:py-5">
-              <div className="max-w-4xl w-full min-w-0 mx-auto space-y-5">
-                {/* Symmetrical Premium Glass Hero Card */}
-                <div className="aura-fade-up relative overflow-hidden rounded-3xl border border-white/[0.09] bg-gradient-to-br from-[#101829]/90 via-[#0d1422]/85 to-[#0b101d]/90 p-5 md:p-6 shadow-2xl shadow-black/35">
-                  <div className="pointer-events-none absolute -top-20 -right-20 w-64 h-64 rounded-full bg-cyan-500/10 blur-3xl" />
-                  <div className="relative flex flex-col sm:flex-row items-center gap-5">
+            {/* Fixed Compact Hero Orb Card (stays pinned at top, never scrolls away) */}
+            <div className="shrink-0 px-3 sm:px-4 md:px-7 pt-3 pb-2 border-b border-white/[0.06] bg-[#070b13]/90 backdrop-blur-xl">
+              <div className="max-w-4xl w-full min-w-0 mx-auto">
+                <div className="relative overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-br from-[#101829]/95 via-[#0d1422]/90 to-[#0b101d]/95 p-3 sm:p-4 shadow-xl shadow-black/35">
+                  <div className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-cyan-500/10 blur-3xl" />
+                  <div className="relative flex items-center gap-3 sm:gap-4">
                     <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="compact" />
-                    <div className="flex-1 text-center sm:text-left space-y-1.5 min-w-0">
-                      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                        <h3 className="text-2xl font-bold tracking-tight text-white">Hey, {firstName}</h3>
-                        <span className={`inline-flex items-center gap-1 text-[10px] font-mono px-2.5 py-0.5 rounded-full border ${
+                    <div className="flex-1 text-left space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-base sm:text-xl font-bold tracking-tight text-white">Hey, {firstName}</h3>
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                           status?.desktopAgent?.connected
                             ? 'border-cyan-400/35 bg-cyan-500/10 text-cyan-200'
                             : 'border-white/10 bg-white/5 text-slate-400'
                         }`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400' : 'bg-slate-500'}`} />
-                          {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud Mode'}
+                          {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud'}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2.5 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
                           <Volume2 className="w-2.5 h-2.5" /> {activeVoiceLabel}
                         </span>
                       </div>
-                      <p className="text-xs md:text-[13px] text-slate-400">
-                        Your intelligent co-pilot — automatically hires the right specialist for chat, coding, research, or laptop control.
+                      <p className="text-[11px] sm:text-xs text-slate-400 truncate">
+                        Voice + Chat co-pilot — neeche scroll karke saari chat dekhein.
                       </p>
                     </div>
                   </div>
 
-                  {/* Polished Quick Action Grid */}
-                  <div className="relative mt-5 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {/* Compact Horizontal Quick Action Pills */}
+                  <div className="relative mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
                     {QUICK_ACTIONS.map((a) => (
                       <button
                         key={a.label}
                         onClick={() => executeCommand(a.prompt, false)}
-                        className="group flex items-center gap-2.5 rounded-2xl border border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.06] hover:border-cyan-400/35 px-3 py-2.5 text-left transition"
+                        className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.08] hover:border-cyan-400/35 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition"
                       >
-                        <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${a.color}`}>
-                          <a.Icon className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-100 truncate group-hover:text-cyan-200 transition">{a.label}</div>
-                          <div className="text-[10px] text-slate-500 truncate">{a.desc}</div>
-                        </div>
+                        <a.Icon className="w-3.5 h-3.5 text-cyan-300" />
+                        <span>{a.label}</span>
                       </button>
                     ))}
                   </div>
                 </div>
+              </div>
+            </div>
 
-                {/* Conversation Thread */}
-                <div className="space-y-4 pb-2">
+            {/* Scrollable Instagram-style Chat Feed */}
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden min-w-0 px-3 sm:px-4 md:px-7 py-3 sm:py-4">
+              <div className="max-w-4xl w-full min-w-0 mx-auto">
+                <div className="space-y-3 pb-2">
                   {chat.map((msg) => (
                     <div key={msg.id} className={`aura-fade-up flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                       {msg.role === 'assistant' && (
@@ -1345,6 +1352,7 @@ export default function JarvisDashboard({
               ))}
             </div>
           )}
+          {tab === 'contacts' && <JarvisContactsPanel />}
           {tab === 'mobile' && <JarvisMobileOperatorPanel onRunPrompt={(p) => { setTab('command'); void executeCommand(p, true); }} />}
           {tab === 'whatsapp' && <div className="max-w-5xl mx-auto"><JarvisWhatsAppPanel onPendingChange={setWaPending} /></div>}
           {tab === 'connections' && <div className="max-w-6xl mx-auto"><JarvisConnectionsPanel /></div>}

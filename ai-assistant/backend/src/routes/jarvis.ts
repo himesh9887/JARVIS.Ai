@@ -1001,6 +1001,39 @@ jarvisRouter.delete('/mobile/history', (req, res) => {
   res.json({ ok: true });
 });
 
+jarvisRouter.get('/mobile/contacts', (req, res) => {
+  const q = String(req.query?.q || '').trim().toLowerCase();
+  const rows = getDb()
+    .prepare('SELECT jid, name, phone, updated_at FROM jarvis_whatsapp_contacts WHERE user_id = ? ORDER BY LOWER(name) ASC LIMIT 1000')
+    .all(req.user!.id) as Array<{ jid: string; name: string; phone: string; updated_at: string }>;
+  const filtered = q
+    ? rows.filter((c) => c.name.toLowerCase().includes(q) || c.phone.includes(q))
+    : rows;
+  res.json({ contacts: filtered });
+});
+
+jarvisRouter.post('/mobile/contacts', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const rawPhone = String(req.body?.phone || '').replace(/[^\d]/g, '');
+  const digits = rawPhone.length === 11 && rawPhone.startsWith('0') ? rawPhone.slice(1) : rawPhone;
+  const phone = digits.length === 10 ? `91${digits}` : digits;
+  if (!name) { res.status(400).json({ error: 'Contact name is required.' }); return; }
+  if (phone.length < 10 || phone.length > 15) { res.status(400).json({ error: 'Valid phone number (10-15 digits) is required.' }); return; }
+  const jid = `${phone}@s.whatsapp.net`;
+  getDb().prepare(`
+    INSERT INTO jarvis_whatsapp_contacts (user_id, jid, name, phone, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(user_id, jid) DO UPDATE SET name = excluded.name, phone = excluded.phone, updated_at = datetime('now')
+  `).run(req.user!.id, jid, name, phone);
+  res.json({ ok: true, contact: { jid, name, phone } });
+});
+
+jarvisRouter.delete('/mobile/contacts/:jid', (req, res) => {
+  const jid = decodeURIComponent(req.params.jid || '');
+  getDb().prepare('DELETE FROM jarvis_whatsapp_contacts WHERE user_id = ? AND jid = ?').run(req.user!.id, jid);
+  res.json({ ok: true });
+});
+
 jarvisRouter.post('/mobile/import-contacts', (req, res) => {
   const list = Array.isArray(req.body?.contacts) ? req.body.contacts : [];
   const db = getDb();
