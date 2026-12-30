@@ -215,3 +215,25 @@ authRouter.patch('/profile', requireAuth, (req, res) => {
   const user = db.prepare('SELECT id, email, display_name, role, plan FROM users WHERE id = ?').get(req.user!.id);
   res.json({ user, profile });
 });
+
+authRouter.post('/change-password', requireAuth, (req, res) => {
+  const schema = z.object({
+    current_password: z.string().min(1),
+    new_password: z.string().min(8).max(128),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Current password and a new password (min 8 chars) are required.' });
+    return;
+  }
+  const db = getDb();
+  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user!.id) as { password_hash: string } | undefined;
+  if (!row || !verifyPassword(parsed.data.current_password, row.password_hash)) {
+    res.status(401).json({ error: 'Current password is incorrect.' });
+    return;
+  }
+  db.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(hashPassword(parsed.data.new_password), req.user!.id);
+  writeAudit('auth.password_changed', { userId: req.user!.id, ip: req.ip });
+  res.json({ ok: true });
+});

@@ -66,6 +66,8 @@ export const api = {
   },
   updateProfile: (payload: Record<string, unknown>) =>
     json<{ user: any; profile: any }>('/api/auth/profile', opts('PATCH', payload)),
+  changePassword: (current_password: string, new_password: string) =>
+    json<{ ok: boolean }>('/api/auth/change-password', opts('POST', { current_password, new_password })),
 
   // Chat
   personalities: () => json<{ personalities: any[] }>('/api/chat/personalities'),

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { UserCircle2, Mail, Shield, Sparkles, CheckCircle2, Save } from 'lucide-react';
+import { UserCircle2, Mail, Shield, Sparkles, CheckCircle2, Save, KeyRound } from 'lucide-react';
 import { api } from '../services/api';
 import type { User, UserProfile } from '../types';
 
@@ -24,6 +24,13 @@ export default function ProfileView({
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwMsg, setPwMsg] = useState('');
+  const [pwErr, setPwErr] = useState('');
+
   const initial = (user.display_name || user.email || 'U').trim().charAt(0).toUpperCase();
 
   async function handleSave(e: FormEvent) {
@@ -44,6 +51,32 @@ export default function ProfileView({
       setErr(e?.message || 'Could not update profile.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    setPwMsg('');
+    setPwErr('');
+    if (newPassword.length < 8) {
+      setPwErr('New password kam se kam 8 characters ka hona chahiye.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwErr('New password aur Confirm password match nahi kar rahe.');
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwMsg('Password successfully updated!');
+    } catch (e: any) {
+      setPwErr(e?.message || 'Password update failed.');
+    } finally {
+      setPwSaving(false);
     }
   }
 
@@ -162,6 +195,73 @@ export default function ProfileView({
               className="inline-flex items-center gap-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 font-semibold px-5 py-2.5 text-sm transition disabled:opacity-60"
             >
               <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save Profile'}
+            </button>
+          </div>
+        </form>
+
+        {/* Account Login Info & Change Password */}
+        <form onSubmit={handleChangePassword} className="rounded-3xl border border-zinc-800 bg-zinc-900/75 p-6 space-y-4">
+          <h3 className="text-sm font-semibold flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-cyan-400" /> Account Login &amp; Change Password
+          </h3>
+          <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-3.5 text-xs space-y-1">
+            <div><span className="text-zinc-400">Logged-in Email:</span> <span className="font-mono text-cyan-300">{user.email}</span></div>
+            <div><span className="text-zinc-400">Password Status:</span> <span className="text-emerald-300">Encrypted (Protected) — neeche naya password set kar sakte hain</span></div>
+          </div>
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1.5">Current Password</label>
+              <input
+                type="password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm outline-none focus:border-cyan-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1.5">New Password</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Min 8 chars"
+                className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm outline-none focus:border-cyan-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1.5">Confirm New Password</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter password"
+                className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm outline-none focus:border-cyan-500"
+              />
+            </div>
+          </div>
+          {pwMsg && (
+            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs px-3.5 py-2.5 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" /> {pwMsg}
+            </div>
+          )}
+          {pwErr && (
+            <div className="rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs px-3.5 py-2.5">
+              {pwErr}
+            </div>
+          )}
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={pwSaving}
+              className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 font-semibold px-5 py-2.5 text-sm transition disabled:opacity-60"
+            >
+              <KeyRound className="w-4 h-4" /> {pwSaving ? 'Updating...' : 'Update Password'}
             </button>
           </div>
         </form>
