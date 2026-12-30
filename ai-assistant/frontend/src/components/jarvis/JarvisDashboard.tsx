@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { api, previewVoice, synthesizeTts } from '../../services/api';
 import { speakWithBrowserVoice, type VoiceGenderFilter } from '../../utils/browserVoice';
+import { toHinglish } from '../../utils/hinglish';
 import MarkdownBlock from '../MarkdownBlock';
 import JarvisVisualizer from './JarvisVisualizer';
 import JarvisSystemPanel from './JarvisSystemPanel';
@@ -490,7 +491,7 @@ export default function JarvisDashboard({
     onListeningChange?.(true);
 
     const rec = new SR();
-    rec.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
+    rec.lang = lang === 'en' ? 'en-IN' : 'hi-IN';
     rec.interimResults = true;
     rec.continuous = false;
     rec.maxAlternatives = 1;
@@ -513,7 +514,7 @@ export default function JarvisDashboard({
         if (e.results[i].isFinal) finalStr += `${piece} `;
         else interim += piece;
       }
-      latestTranscript = `${finalStr}${interim}`.replace(/\s+/g, ' ').trim();
+      latestTranscript = toHinglish(`${finalStr}${interim}`.replace(/\s+/g, ' ').trim());
       setPartialText(latestTranscript);
       setAudioLevel(0.75);
     };
@@ -536,7 +537,7 @@ export default function JarvisDashboard({
       if (recRef.current === rec) recRef.current = null;
       setAudioLevel(0);
       setPartialText('');
-      const spoken = (finalStr.trim() || latestTranscript).trim();
+      const spoken = toHinglish((finalStr.trim() || latestTranscript).trim());
       if (spoken) {
         onListeningChange?.(false);
         void executeCommand(spoken, true);

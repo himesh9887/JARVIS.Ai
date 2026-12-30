@@ -1060,13 +1060,9 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     const jSettings = db.prepare('SELECT response_style, language FROM jarvis_settings WHERE user_id = ?').get(userId) as any;
     const style = opts.responseStyle || jSettings?.response_style || 'balanced';
     const lang = opts.language || (jSettings?.language && jSettings.language !== 'en' ? jSettings.language : '') || (profile?.preferred_language && profile.preferred_language !== 'en' ? profile.preferred_language : '') || 'hinglish';
-    const hasDevanagari = /[\u0900-\u097F]/.test(opts.prompt);
-    const isShortGreeting = opts.prompt.trim().split(/\s+/).length <= 4;
-    const langRule = hasDevanagari
-      ? 'User wrote in Hindi — reply naturally in warm, conversational Hindi / Hinglish.'
-      : isShortGreeting
-        ? 'For casual greetings/short messages like "hi Jarvis", reply warmly in natural Hinglish (friendly Hindi + English mix, like a close Indian friend, e.g. "Hey Himesh! Badhiya yaar, batao aaj kya karna hai?").'
-        : `Match the user's language naturally: reply in Hindi/Hinglish if they use Hindi/Hinglish, and clear natural English (or Hinglish) if they write in English (default friendly preference: ${lang === 'hi' ? 'Hindi' : lang === 'en' ? 'English' : 'Hinglish — natural Hindi + English mix'}).`;
+    const langRule = lang === 'en'
+      ? 'Reply in warm, natural, human-friendly English (unless user writes in Hindi/Hinglish).'
+      : 'ALWAYS reply in warm, natural, human-like Hinglish (Roman script Hindi + English mix, like a close Indian friend talking naturally — e.g. "Haan bhai, bilkul! Batao kya kaam hai?"). Do NOT write pure Devanagari Hindi unless the user specifically asks for Devanagari script.';
 
     const recentRuns = db.prepare(`
       SELECT prompt, result FROM jarvis_agent_runs
