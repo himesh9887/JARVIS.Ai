@@ -262,9 +262,19 @@ export const api = {
   jarvisHubPostFacebook: (message: string) => json<any>('/api/jarvis/hub/facebook/post', opts('POST', { message })),
   jarvisMobileWhatsappLink: (phone: string, message: string, business = false) =>
     json<{ ok: boolean; phone: string; webUrl: string; nativeUri: string; androidPackage: string }>('/api/jarvis/mobile/whatsapp-link', opts('POST', { phone, message, business })),
-  jarvisMobileActionResult: (payload: { actionType: string; label: string; status: 'success' | 'failed' | 'blocked' | 'cancelled'; detail?: string; platform?: string }) =>
+  jarvisMobileWhatsappDraft: (payload: { recipientName?: string; topic: string; language?: 'hi' | 'en' | 'hinglish'; tone?: 'personal' | 'professional' | 'birthday' | 'translate' }) =>
+    json<{ ok: boolean; draft: string }>('/api/jarvis/mobile/whatsapp-draft', opts('POST', payload)),
+  jarvisMobileAnalyzeImage: (imageDataUrl: string, prompt?: string) =>
+    json<{ ok: boolean; analysis: string; provider?: string }>('/api/jarvis/mobile/analyze-image', opts('POST', { imageDataUrl, prompt })),
+  jarvisMobileActionResult: (payload: { actionType: string; label: string; status: string; detail?: string; platform?: string }) =>
     json<{ ok: boolean; entry: any }>('/api/jarvis/mobile/action-result', opts('POST', payload)),
   jarvisMobileHistory: () => json<{ actions: any[] }>('/api/jarvis/mobile/history'),
+  jarvisMobileClearHistory: () => json<{ ok: boolean }>('/api/jarvis/mobile/history', opts('DELETE')),
+  jarvisDevices: () => json<{ devices: any[] }>('/api/jarvis/devices'),
+  jarvisRegisterDevice: (deviceName: string, platform: string, capabilities: string[]) =>
+    json<{ ok: boolean; device: any }>('/api/jarvis/devices/register', opts('POST', { deviceName, platform, capabilities })),
+  jarvisDeviceHandoff: (targetPlatform: 'desktop' | 'mobile', prompt: string) =>
+    json<{ ok: boolean; task: any }>('/api/jarvis/devices/handoff', opts('POST', { targetPlatform, prompt })),
 };
 
 export interface AudioStreamResult {

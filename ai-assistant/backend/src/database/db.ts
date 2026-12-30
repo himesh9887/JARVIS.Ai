@@ -461,6 +461,16 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_jarvis_mobile_actions_user ON jarvis_mobile_actions(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS jarvis_devices (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      device_name TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      capabilities_json TEXT NOT NULL DEFAULT '[]',
+      last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_jarvis_devices_user ON jarvis_devices(user_id, last_seen_at DESC);
     CREATE TABLE IF NOT EXISTS jarvis_workflows (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

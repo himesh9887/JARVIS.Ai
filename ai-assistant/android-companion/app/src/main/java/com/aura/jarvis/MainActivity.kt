@@ -124,6 +124,53 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun resolveAndOpenApp(query: String): String {
+            val key = query.trim().lowercase()
+            val knownPackages = mapOf(
+                "whatsapp" to "com.whatsapp",
+                "whatsapp business" to "com.whatsapp.w4b",
+                "chrome" to "com.android.chrome",
+                "youtube" to "com.google.android.youtube",
+                "gmail" to "com.google.android.gm",
+                "maps" to "com.google.android.apps.maps",
+                "google maps" to "com.google.android.apps.maps",
+                "calendar" to "com.google.android.calendar",
+                "spotify" to "com.spotify.music",
+                "instagram" to "com.instagram.android",
+                "gallery" to "com.google.android.apps.photos",
+                "photos" to "com.google.android.apps.photos",
+                "contacts" to "com.android.contacts",
+                "messages" to "com.google.android.apps.messaging",
+                "phone" to "com.google.android.dialer"
+            )
+            val pkg = knownPackages[key] ?: if (key.contains(".")) key else ""
+            if (pkg.isNotEmpty()) {
+                val launch = packageManager.getLaunchIntentForPackage(pkg)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(launch)
+                    return JSONObject().put("status", "SUCCESS").put("packageName", pkg).toString()
+                }
+            }
+            // Fallback: scan installed launchable apps by label
+            val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = packageManager.queryIntentActivities(mainIntent, 0)
+            val match = apps.firstOrNull {
+                it.loadLabel(packageManager).toString().lowercase().contains(key)
+            }
+            if (match != null) {
+                val resolvedPkg = match.activityInfo.packageName
+                val launch = packageManager.getLaunchIntentForPackage(resolvedPkg)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(launch)
+                    return JSONObject().put("status", "SUCCESS").put("packageName", resolvedPkg).toString()
+                }
+            }
+            return JSONObject().put("status", "APP_NOT_INSTALLED").put("packageName", pkg).put("detail", "App '$query' not found on device.").toString()
+        }
+
+        @JavascriptInterface
         fun openWhatsAppChat(phoneDigits: String, text: String, business: Boolean): Boolean {
             val pkg = if (business) "com.whatsapp.w4b" else "com.whatsapp"
             if (!isPackageInstalled(pkg)) return false

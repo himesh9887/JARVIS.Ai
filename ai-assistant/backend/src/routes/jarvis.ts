@@ -9,11 +9,14 @@ import { isElevenLabsConfigured } from '../services/elevenlabs.js';
 import { emergencyStopUser, listActiveRuns, stopRun } from '../services/jarvis/security.js';
 import {
   buildWhatsAppDeepLink,
+  clearMobileActionHistory,
+  draftMobileWhatsAppMessage,
   listMobileActionHistory,
   parseMobileOperatorIntent,
   recordMobileActionResult,
   validateAndFormatPhone,
 } from '../services/jarvis/mobileOperator.js';
+import { createDeviceHandoffTask, listUserDevices, registerUserDevice } from '../services/jarvis/deviceSync.js';
 import { callDesktopAgent, DEFAULT_DESKTOP_PERMISSIONS, getDesktopAgentStatus, getUserDesktopPermissions } from '../services/jarvis/desktopBridge.js';
 import { checkSingleMonitor, collectSystemMetrics } from '../services/jarvis/systemMonitor.js';
 import { analyzeScreenImage, isVisionConfigured } from '../services/jarvis/screenAnalyzer.js';
@@ -952,11 +955,30 @@ jarvisRouter.post('/mobile/whatsapp-link', (req, res) => {
   res.json({ ok: true, phone: '', ...buildWhatsAppDeepLink('', message, business) });
 });
 
+jarvisRouter.post('/mobile/whatsapp-draft', async (req, res) => {
+  const topic = String(req.body?.topic || '').trim();
+  if (!topic) { res.status(400).json({ error: 'Topic or message prompt is required.' }); return; }
+  const recipientName = String(req.body?.recipientName || '').trim();
+  const language = ['hi', 'en', 'hinglish'].includes(req.body?.language) ? req.body.language : 'hinglish';
+  const tone = ['personal', 'professional', 'birthday', 'translate'].includes(req.body?.tone) ? req.body.tone : 'personal';
+  const draft = await draftMobileWhatsAppMessage(req.user!.id, { recipientName, topic, language, tone });
+  res.json({ ok: true, draft });
+});
+
+jarvisRouter.post('/mobile/analyze-image', async (req, res) => {
+  const imageDataUrl = String(req.body?.imageDataUrl || '');
+  const prompt = String(req.body?.prompt || 'Extract all visible text (OCR) and summarize what is in this image clearly.').trim();
+  if (!imageDataUrl.startsWith('data:image/')) { res.status(400).json({ error: 'Valid image upload is required.' }); return; }
+  const result = await analyzeScreenImage(req.user!.id, imageDataUrl, prompt, 'hinglish');
+  recordMobileActionResult(req.user!.id, { actionType: 'ANALYZE_IMAGE', label: 'Visual / OCR Analysis', status: 'SUCCESS', platform: 'mobile' });
+  res.json({ ok: true, ...result });
+});
+
 jarvisRouter.post('/mobile/action-result', (req, res) => {
   const schema = z.object({
     actionType: z.string().min(1).max(60),
     label: z.string().min(1).max(180),
-    status: z.enum(['success', 'failed', 'blocked', 'cancelled']),
+    status: z.enum(['success', 'failed', 'blocked', 'cancelled', 'SUCCESS', 'FAILED', 'PERMISSION_REQUIRED', 'CONFIRMATION_REQUIRED', 'UNSUPPORTED', 'APP_NOT_INSTALLED', 'NETWORK_ERROR']),
     detail: z.string().max(600).optional(),
     platform: z.string().max(30).optional(),
   });
@@ -968,6 +990,32 @@ jarvisRouter.post('/mobile/action-result', (req, res) => {
 
 jarvisRouter.get('/mobile/history', (req, res) => {
   res.json({ actions: listMobileActionHistory(req.user!.id) });
+});
+
+jarvisRouter.delete('/mobile/history', (req, res) => {
+  clearMobileActionHistory(req.user!.id);
+  res.json({ ok: true });
+});
+
+// ---- Cross-Device Registry & Task Handoff ----
+jarvisRouter.get('/devices', (req, res) => {
+  res.json({ devices: listUserDevices(req.user!.id) });
+});
+
+jarvisRouter.post('/devices/register', (req, res) => {
+  const deviceName = String(req.body?.deviceName || 'Device').trim();
+  const platform = String(req.body?.platform || 'web').trim();
+  const capabilities = Array.isArray(req.body?.capabilities) ? req.body.capabilities.map(String) : [];
+  const device = registerUserDevice(req.user!.id, deviceName, platform, capabilities);
+  res.json({ ok: true, device });
+});
+
+jarvisRouter.post('/devices/handoff', (req, res) => {
+  const targetPlatform = req.body?.targetPlatform === 'mobile' ? 'mobile' : 'desktop';
+  const prompt = String(req.body?.prompt || '').trim();
+  if (!prompt) { res.status(400).json({ error: 'Task prompt is required.' }); return; }
+  const task = createDeviceHandoffTask(req.user!.id, targetPlatform, prompt);
+  res.json({ ok: true, task });
 });
 
 // ---- User-scoped JARVIS Audit Log ----

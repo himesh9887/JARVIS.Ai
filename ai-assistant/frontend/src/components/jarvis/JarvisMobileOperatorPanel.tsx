@@ -38,6 +38,11 @@ export default function JarvisMobileOperatorPanel({
   const [mapsQuery, setMapsQuery] = useState('');
   const [locationResult, setLocationResult] = useState<string>('');
   const [mediaPreview, setMediaPreview] = useState<{ name: string; dataUrl?: string } | null>(null);
+  const [imageAnalysis, setImageAnalysis] = useState('');
+  const [waTone, setWaTone] = useState<'personal' | 'professional' | 'birthday' | 'translate'>('personal');
+  const [waLang, setWaLang] = useState<'hinglish' | 'hi' | 'en'>('hinglish');
+  const [devices, setDevices] = useState<any[]>([]);
+  const [handoffText, setHandoffText] = useState('');
   const [history, setHistory] = useState<any[]>([]);
   const [notifConsent, setNotifConsent] = useState<boolean>(() => {
     try { return localStorage.getItem('jarvis_notif_listener_consent') === '1'; } catch { return false; }
@@ -55,6 +60,7 @@ export default function JarvisMobileOperatorPanel({
     const p = await checkAllMobilePermissions();
     setPerms(p);
     api.jarvisMobileHistory().then((r) => setHistory(r.actions || [])).catch(() => {});
+    api.jarvisDevices().then((r) => setDevices(r.devices || [])).catch(() => {});
     if ('storage' in navigator && navigator.storage?.estimate) {
       navigator.storage.estimate().then((est) => {
         setStorage({
@@ -245,6 +251,31 @@ export default function JarvisMobileOperatorPanel({
           <label className="flex items-center gap-2 text-[11px] text-slate-300">
             <input type="checkbox" checked={waBusiness} onChange={(e) => setWaBusiness(e.target.checked)} /> Use WhatsApp Business
           </label>
+          <div className="flex flex-wrap gap-1.5">
+            <select value={waLang} onChange={(e) => setWaLang(e.target.value as any)} className="rounded-lg bg-[#080c14] border border-white/10 px-2 py-1 text-[11px]">
+              <option value="hinglish">Hinglish</option>
+              <option value="hi">Hindi</option>
+              <option value="en">English</option>
+            </select>
+            <select value={waTone} onChange={(e) => setWaTone(e.target.value as any)} className="rounded-lg bg-[#080c14] border border-white/10 px-2 py-1 text-[11px]">
+              <option value="personal">Personal</option>
+              <option value="professional">Professional</option>
+              <option value="birthday">Birthday</option>
+              <option value="translate">Translate</option>
+            </select>
+            <button
+              onClick={async () => {
+                if (!waText.trim()) { setPermNotice('Enter a topic or message to draft/translate.'); return; }
+                try {
+                  const r = await api.jarvisMobileWhatsappDraft({ topic: waText, language: waLang, tone: waTone });
+                  setWaText(r.draft);
+                } catch (e: any) { setPermNotice(e?.message || 'Draft failed'); }
+              }}
+              className="rounded-lg border border-cyan-400/40 text-cyan-200 px-2.5 py-1 text-[11px]"
+            >
+              AI Draft / Translate
+            </button>
+          </div>
           <div className="flex gap-2">
             <button onClick={() => handleWhatsAppOpen(false)} className="flex-1 rounded-xl border border-white/15 py-2 font-medium hover:bg-white/5">Open WhatsApp</button>
             <button onClick={() => handleWhatsAppOpen(true)} className="flex-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold py-2">Prepare &amp; Open Chat</button>
@@ -324,10 +355,26 @@ export default function JarvisMobileOperatorPanel({
             </label>
           </div>
           {mediaPreview?.dataUrl && mediaPreview.dataUrl.startsWith('data:image/') && (
-            <div className="flex items-center gap-3 pt-1">
-              <img src={mediaPreview.dataUrl} alt={mediaPreview.name} className="w-16 h-16 rounded-lg object-cover border border-white/10" />
-              <div className="text-[11px] text-slate-300 truncate flex-1">{mediaPreview.name}</div>
-              <button onClick={() => setMediaPreview(null)} className="text-slate-400 hover:text-white"><Trash2 className="w-3.5 h-3.5" /></button>
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center gap-3">
+                <img src={mediaPreview.dataUrl} alt={mediaPreview.name} className="w-16 h-16 rounded-lg object-cover border border-white/10" />
+                <div className="text-[11px] text-slate-300 truncate flex-1">{mediaPreview.name}</div>
+                <button
+                  onClick={async () => {
+                    setImageAnalysis('Analyzing image / OCR...');
+                    try {
+                      const r = await api.jarvisMobileAnalyzeImage(mediaPreview.dataUrl!);
+                      setImageAnalysis(r.analysis || 'No details returned.');
+                      void refreshAll();
+                    } catch (e: any) { setImageAnalysis(e?.message || 'Analysis failed'); }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-semibold"
+                >
+                  Analyze / OCR
+                </button>
+                <button onClick={() => { setMediaPreview(null); setImageAnalysis(''); }} className="text-slate-400 hover:text-white"><Trash2 className="w-3.5 h-3.5" /></button>
+              </div>
+              {imageAnalysis && <div className="rounded-xl bg-[#080c14] border border-white/10 p-2.5 text-[11px] text-slate-200 whitespace-pre-wrap">{imageAnalysis}</div>}
             </div>
           )}
         </div>
@@ -398,9 +445,57 @@ export default function JarvisMobileOperatorPanel({
         </div>
       </div>
 
-      {/* 5. Recent Actions & Troubleshooting */}
+      {/* 5. Connected Devices & Cross-Device Handoff */}
       <div className="rounded-2xl border border-white/10 bg-[#0f1624]/85 p-4 space-y-2.5 text-xs">
-        <h4 className="font-semibold text-white flex items-center gap-1.5"><AlertTriangle className="w-4 h-4 text-cyan-400" /> Recent Mobile Actions &amp; Troubleshooting</h4>
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="font-semibold text-white">Connected Devices &amp; Task Handoff</h4>
+          <button
+            onClick={async () => {
+              await api.jarvisRegisterDevice(`${platform.toUpperCase()} (${navigator.platform || 'Device'})`, platform, ['voice', 'whatsapp', 'camera']);
+              setPermNotice('Device registered for cross-device sync.');
+              void refreshAll();
+            }}
+            className="px-2.5 py-1 rounded-lg bg-cyan-400 text-zinc-950 font-semibold text-[11px]"
+          >
+            Register This Device
+          </button>
+        </div>
+        <div className="flex gap-2">
+          <input value={handoffText} onChange={(e) => setHandoffText(e.target.value)} placeholder="Share task to Desktop / Mobile..." className="flex-1 rounded-xl bg-[#080c14] border border-white/10 px-3 py-1.5 text-xs" />
+          <button
+            onClick={async () => {
+              if (!handoffText.trim()) return;
+              await api.jarvisDeviceHandoff(platform === 'desktop-web' ? 'mobile' : 'desktop', handoffText);
+              setHandoffText('');
+              setPermNotice('Task handed off across devices!');
+              void refreshAll();
+            }}
+            className="px-3 py-1.5 rounded-xl border border-cyan-400/40 text-cyan-200 text-xs"
+          >
+            Handoff
+          </button>
+        </div>
+        {devices.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {devices.map((d) => (
+              <span key={d.id} className="text-[10px] font-mono px-2.5 py-1 rounded-lg bg-[#080c14] border border-white/10 text-slate-300">
+                {d.device_name} · {d.platform}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 6. Recent Actions, Troubleshooting & Privacy Clear */}
+      <div className="rounded-2xl border border-white/10 bg-[#0f1624]/85 p-4 space-y-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="font-semibold text-white flex items-center gap-1.5"><AlertTriangle className="w-4 h-4 text-cyan-400" /> Recent Mobile Actions &amp; Troubleshooting</h4>
+          {history.length > 0 && (
+            <button onClick={async () => { await api.jarvisMobileClearHistory(); void refreshAll(); }} className="text-[11px] text-rose-300 hover:underline">
+              Clear History
+            </button>
+          )}
+        </div>
         {history.length === 0 ? (
           <p className="text-[11px] text-slate-400">No mobile actions logged yet. Try WhatsApp, Dialer, Maps, or Camera above.</p>
         ) : (

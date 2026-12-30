@@ -1,6 +1,7 @@
 import { getDb } from '../../database/db.js';
 import { newId } from '../../utils/crypto.js';
 import { writeAudit } from '../../utils/audit.js';
+import { generateWithFallback } from '../../providers/aiOrchestrator.js';
 
 export type MobileActionType =
   | 'OPEN_APP'
@@ -195,12 +196,48 @@ export function parseMobileOperatorIntent(prompt: string, userId?: string): Mobi
   return null;
 }
 
+export type StructuredActionStatus =
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'PERMISSION_REQUIRED'
+  | 'CONFIRMATION_REQUIRED'
+  | 'UNSUPPORTED'
+  | 'APP_NOT_INSTALLED'
+  | 'NETWORK_ERROR';
+
+export async function draftMobileWhatsAppMessage(
+  userId: string,
+  opts: { recipientName?: string; topic: string; language?: 'hi' | 'en' | 'hinglish'; tone?: 'personal' | 'professional' | 'birthday' | 'translate' }
+): Promise<string> {
+  const langLabel = opts.language === 'hi' ? 'Hindi (Devanagari)' : opts.language === 'en' ? 'English' : 'natural Hinglish (Roman Hindi + English)';
+  const toneLabel = opts.tone || 'personal';
+  const res = await generateWithFallback(
+    userId,
+    [
+      {
+        role: 'system',
+        content:
+          `Draft a crisp, ready-to-send WhatsApp message in ${langLabel} (tone: ${toneLabel}). ` +
+          'Return ONLY the message text with no quotes, explanations, or markdown.',
+      },
+      {
+        role: 'user',
+        content: `Recipient: ${opts.recipientName || 'Contact'}\nRequest/Text: ${opts.topic}`,
+      },
+    ],
+    undefined,
+    undefined,
+    { onToken: () => {} }
+  );
+  return res.content.replace(/^["']|["']$/g, '').trim() || opts.topic;
+}
+
 export function recordMobileActionResult(
   userId: string,
   payload: {
     actionType: string;
     label: string;
-    status: 'success' | 'failed' | 'blocked' | 'cancelled';
+    status: string;
     detail?: string;
     platform?: string;
   }
@@ -215,7 +252,7 @@ export function recordMobileActionResult(
     userId,
     payload.actionType,
     payload.label.slice(0, 180),
-    payload.status,
+    payload.status.slice(0, 40),
     (payload.detail || '').slice(0, 600),
     payload.platform || 'web'
   );
@@ -231,4 +268,9 @@ export function listMobileActionHistory(userId: string, limit = 30) {
   return getDb()
     .prepare('SELECT * FROM jarvis_mobile_actions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
     .all(userId, limit);
+}
+
+export function clearMobileActionHistory(userId: string) {
+  getDb().prepare('DELETE FROM jarvis_mobile_actions WHERE user_id = ?').run(userId);
+  writeAudit('jarvis.mobile.history_cleared', { userId });
 }

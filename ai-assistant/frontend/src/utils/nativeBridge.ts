@@ -1,6 +1,6 @@
 // Unified Mobile & Native Bridge Layer (Android Kotlin WebView Bridge + Mobile PWA / iOS Safari)
 
-export type PermissionStatusState = 'granted' | 'denied' | 'not_requested' | 'restricted';
+export type PermissionStatusState = 'granted' | 'denied' | 'not_requested' | 'restricted' | 'unavailable';
 
 export type MobilePermKey =
   | 'microphone'
@@ -30,6 +30,7 @@ export interface AuraAndroidBridgeInterface {
   openAppSettings?: () => void;
   isPackageInstalled?: (pkg: string) => boolean;
   openApp?: (pkg: string) => boolean;
+  resolveAndOpenApp?: (query: string) => string;
   openWhatsAppChat?: (phoneDigits: string, text: string, business: boolean) => boolean;
   openDialer?: (phone: string) => boolean;
   prepareSms?: (phone: string, body: string) => boolean;
