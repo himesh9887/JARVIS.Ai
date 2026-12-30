@@ -468,9 +468,33 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
         if (dup) continue;
       }
 
-      const senderPhone = jid.split('@')[0];
-      const senderName = String(msg?.pushName || '').trim() || senderPhone;
-      if (senderName) session.contacts.set(senderName.toLowerCase(), jid);
+      const rawPush = String(msg?.pushName || '').trim();
+      let senderPhone = '';
+      if (jid.endsWith('@s.whatsapp.net')) {
+        senderPhone = jid.split('@')[0].split(':')[0];
+      } else if (altJid && altJid.endsWith('@s.whatsapp.net')) {
+        senderPhone = altJid.split('@')[0].split(':')[0];
+      } else if (jid.endsWith('@lid')) {
+        try {
+          const pnJid = await (session.sock as any)?.signalRepository?.lidMapping?.getPNForLID?.(jid);
+          if (typeof pnJid === 'string' && pnJid.includes('@')) {
+            senderPhone = pnJid.split('@')[0].split(':')[0];
+          }
+        } catch { /* ignore */ }
+      }
+      if (!senderPhone && rawPush) {
+        try {
+          const cRow = db
+            .prepare('SELECT phone FROM jarvis_whatsapp_contacts WHERE user_id = ? AND LOWER(name) LIKE ? AND phone != "" LIMIT 1')
+            .get(userId, `%${rawPush.toLowerCase()}%`) as { phone?: string } | undefined;
+          if (cRow?.phone) senderPhone = cRow.phone;
+        } catch { /* ignore */ }
+      }
+      const senderName = rawPush || senderPhone || jid.split('@')[0];
+      const displayPhone = senderPhone ? `+${senderPhone}` : 'Number hidden (WhatsApp LID)';
+      if (senderName) {
+        session.contacts.set(senderName.toLowerCase(), senderPhone ? `${senderPhone}@s.whatsapp.net` : jid);
+      }
 
       // URGENT MESSAGE DETECTION: Ring laptop + phone + notify user's own WhatsApp!
       if (isUrgentWhatsAppMessage(text)) {
@@ -479,7 +503,7 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
           INSERT INTO jarvis_urgent_alerts (id, user_id, sender_name, sender_phone, message)
           VALUES (?, ?, ?, ?, ?)
         `).run(alertId, userId, senderName, senderPhone, text);
-        writeAudit('jarvis.whatsapp.urgent_alert', { userId, resource: senderPhone, details: { senderName, text: text.slice(0, 120) } });
+        writeAudit('jarvis.whatsapp.urgent_alert', { userId, resource: senderPhone || jid, details: { senderName, text: text.slice(0, 120) } });
 
         // 1. Ring Laptop speakers + Windows balloon notification via Desktop Agent
         void callDesktopAgent(userId, '/system/urgent-ring', {
@@ -495,7 +519,7 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
           const selfJid = `${ownPhone}@s.whatsapp.net`;
           if (selfJid !== jid) {
             void session.sock.sendMessage(selfJid, {
-              text: `🚨 *URGENT WHATSAPP ALERT* 🚨\n*From:* ${senderName} (+${senderPhone})\n*Message:* "${text}"\n\nPlease reply or call immediately!`,
+              text: `🚨 *URGENT WHATSAPP ALERT* 🚨\n*From:* ${senderName} (${displayPhone})\n*Message:* "${text}"\n\nPlease reply or call immediately!`,
             }).catch(() => {});
           }
         }
