@@ -210,6 +210,10 @@ chatRouter.post('/conversations/:id/summarize', async (req, res) => {
  * long-term memory consent, custom instructions, and multi-provider fallback.
  */
 chatRouter.post('/stream', async (req, res) => {
+  if (req.user?.chat_enabled === 0) {
+    res.status(403).json({ error: 'Your chat/talk access has been paused by Super Admin.' });
+    return;
+  }
   const schema = z.object({
     conversationId: z.string().optional(),
     content: z.string().min(1).max(20000),

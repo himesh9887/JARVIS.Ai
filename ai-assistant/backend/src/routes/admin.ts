@@ -13,6 +13,7 @@ adminRouter.use(requireAdmin);
 adminRouter.get('/stats', (_req, res) => {
   const db = getDb();
   const totalUsers = (db.prepare('SELECT COUNT(*) AS c FROM users').get() as any).c;
+  const usersWithPhone = (db.prepare("SELECT COUNT(*) AS c FROM users WHERE TRIM(COALESCE(phone, '')) != ''").get() as any).c;
   const activeUsers = (db.prepare("SELECT COUNT(DISTINCT user_id) AS c FROM user_sessions WHERE expires_at > datetime('now')").get() as any).c;
   const totalConversations = (db.prepare('SELECT COUNT(*) AS c FROM conversations').get() as any).c;
   const totalRequests = (db.prepare('SELECT COUNT(*) AS c FROM model_usage').get() as any).c;
@@ -36,6 +37,7 @@ adminRouter.get('/stats', (_req, res) => {
   res.json({
     stats: {
       totalUsers,
+      usersWithPhone,
       activeUsers,
       totalConversations,
       totalRequests,
@@ -58,7 +60,7 @@ adminRouter.get('/users', (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
   const db = getDb();
   const baseSql = `
-    SELECT u.id, u.email, u.display_name, u.role, u.plan, u.is_blocked, u.created_at,
+    SELECT u.id, u.email, u.display_name, u.phone, u.role, u.plan, u.is_blocked, u.chat_enabled, u.access_json, u.created_at,
            (SELECT COUNT(*) FROM conversations c WHERE c.user_id = u.id) AS conversation_count,
            (SELECT COUNT(*) FROM model_usage m WHERE m.user_id = u.id) AS request_count
     FROM users u
@@ -102,18 +104,33 @@ adminRouter.patch('/users/:id', (req, res) => {
   const schema = z.object({
     plan: z.enum(['free', 'pro', 'enterprise']).optional(),
     is_blocked: z.boolean().optional(),
+    chat_enabled: z.boolean().optional(),
     role: z.enum(['user', 'admin']).optional(),
     password: z.string().min(8).max(128).optional(),
+    access: z.record(z.boolean()).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'Invalid update' }); return; }
   const db = getDb();
   if (parsed.data.plan) db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(parsed.data.plan, req.params.id);
   if (parsed.data.is_blocked !== undefined) db.prepare('UPDATE users SET is_blocked = ? WHERE id = ?').run(parsed.data.is_blocked ? 1 : 0, req.params.id);
+  if (parsed.data.chat_enabled !== undefined) db.prepare('UPDATE users SET chat_enabled = ? WHERE id = ?').run(parsed.data.chat_enabled ? 1 : 0, req.params.id);
   if (parsed.data.role) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(parsed.data.role, req.params.id);
   if (parsed.data.password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(parsed.data.password), req.params.id);
+  if (parsed.data.access) db.prepare('UPDATE users SET access_json = ? WHERE id = ?').run(JSON.stringify(parsed.data.access), req.params.id);
   writeAudit('admin.user_updated', { userId: req.user!.id, resource: req.params.id, details: { ...parsed.data, password: parsed.data.password ? '[REDACTED]' : undefined } });
-  res.json({ user: db.prepare('SELECT id, email, display_name, role, plan, is_blocked FROM users WHERE id = ?').get(req.params.id) });
+  res.json({ user: db.prepare('SELECT id, email, display_name, phone, role, plan, is_blocked, chat_enabled, access_json FROM users WHERE id = ?').get(req.params.id) });
+});
+
+adminRouter.delete('/users/:id', (req, res) => {
+  if (req.params.id === req.user!.id) {
+    res.status(400).json({ error: 'Cannot delete your own active Super Admin account.' });
+    return;
+  }
+  const db = getDb();
+  db.prepare('DELETE FROM users WHERE id = ?').run(req.params.id);
+  writeAudit('admin.user_deleted', { userId: req.user!.id, resource: req.params.id });
+  res.json({ ok: true });
 });
 
 adminRouter.get('/providers', (_req, res) => {

@@ -32,6 +32,9 @@ const SUGGESTED_PROMPTS = [
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [superAdminPortal, setSuperAdminPortal] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#superadmin'
+  );
   const [profile, setProfile] = useState<UserProfile>({});
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
@@ -594,7 +597,43 @@ export default function App() {
   if (!authReady) {
     return <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-400 text-sm">Loading AURA AI...</div>;
   }
-  if (!user) return <AuthView onAuth={(u) => setUser(u)} />;
+  if (!user) return (
+    <AuthView
+      onAuth={(u, isSA) => {
+        setUser(u);
+        setSuperAdminPortal(Boolean(isSA));
+      }}
+    />
+  );
+
+  // Separate dedicated Super Admin Control Center (never mixed into normal user dashboard!)
+  if (superAdminPortal && (user.role === 'superadmin' || user.role === 'admin')) {
+    return (
+      <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100">
+        <header className="h-14 shrink-0 flex items-center justify-between px-4 md:px-6 border-b border-zinc-800 bg-zinc-950/90">
+          <div className="flex items-center gap-2.5">
+            <Shield className="w-5 h-5 text-cyan-400" />
+            <span className="font-bold text-sm tracking-tight">JARVIS Super Admin Control Center</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => { setSuperAdminPortal(false); window.location.hash = ''; }}
+              className="rounded-xl border border-zinc-700 hover:bg-zinc-800 px-3 py-1.5 text-xs"
+            >
+              Open User Dashboard
+            </button>
+            <button
+              onClick={async () => { await api.logout(); setUser(null); setSuperAdminPortal(false); window.location.hash = ''; }}
+              className="rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 px-3 py-1.5 text-xs"
+            >
+              Sign Out
+            </button>
+          </div>
+        </header>
+        <AdminView />
+      </div>
+    );
+  }
 
   const dark = theme === 'dark';
   const navBtn = (target: AppView, label: string, Icon: any) => (
@@ -669,7 +708,6 @@ export default function App() {
           {navBtn('agents', 'AI Agents', Play)}
           {navBtn('projects', 'Projects', FolderPlus)}
           {navBtn('memory', 'Memory', Brain)}
-          {(user.role === 'admin' || user.role === 'superadmin') && navBtn('admin', 'Admin Panel', Shield)}
           {navBtn('profile', 'Profile', UserIcon)}
           {navBtn('settings', 'Settings', Settings)}
           {navBtn('history', 'History', History)}
@@ -678,7 +716,7 @@ export default function App() {
         <div className={`p-3 border-t flex items-center justify-between gap-2 ${dark ? 'border-zinc-800/80' : 'border-zinc-200'}`}>
           <button onClick={() => { setView('profile'); setSidebarOpen(false); }} className="min-w-0 text-left hover:opacity-80 transition" title="Open Profile">
             <div className="text-xs font-semibold truncate">{user.display_name}</div>
-            <div className="text-[10px] font-mono uppercase text-zinc-500">{user.plan} · {user.role}</div>
+            <div className="text-[10px] font-mono uppercase text-zinc-500">{user.plan} · Personal</div>
           </button>
           <div className="flex items-center gap-1">
             <button onClick={() => setTheme(dark ? 'light' : 'dark')} className="p-1.5 rounded-lg hover:bg-zinc-800/40" title="Toggle theme">

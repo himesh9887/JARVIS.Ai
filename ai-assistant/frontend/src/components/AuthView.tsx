@@ -3,8 +3,10 @@ import { Sparkles, Loader2 } from 'lucide-react';
 import { api } from '../services/api';
 import type { User } from '../types';
 
-export default function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('register');
+export default function AuthView({ onAuth }: { onAuth: (user: User, isSuperAdminPortal?: boolean) => void }) {
+  const [mode, setMode] = useState<'login' | 'register' | 'superadmin'>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#superadmin' ? 'superadmin' : 'register'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -16,10 +18,15 @@ export default function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
     setError('');
     setLoading(true);
     try {
-      const res = mode === 'register'
-        ? await api.register(email, password, displayName)
-        : await api.login(email, password);
-      onAuth(res.user);
+      if (mode === 'superadmin') {
+        const res = await api.superAdminLogin(email, password);
+        onAuth(res.user, true);
+      } else {
+        const res = mode === 'register'
+          ? await api.register(email, password, displayName)
+          : await api.login(email, password);
+        onAuth(res.user, false);
+      }
     } catch (err: any) {
       setError(err?.message || 'Authentication failed');
     } finally {
@@ -109,13 +116,22 @@ export default function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
             className="w-full flex items-center justify-center gap-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 font-semibold py-2.5 text-sm transition disabled:opacity-60"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-            {mode === 'register' ? 'Create Account' : 'Sign In'}
+            {mode === 'superadmin' ? 'Sign In to Super Admin' : mode === 'register' ? 'Create Account' : 'Sign In'}
           </button>
         </form>
 
-        <p className="mt-5 text-[11px] text-zinc-500 text-center">
-          First registered account automatically receives Admin access. Sessions use HttpOnly cookies.
-        </p>
+        <div className="mt-5 flex items-center justify-between text-[11px] text-zinc-500">
+          <span>Persistent secure session</span>
+          {mode === 'superadmin' ? (
+            <button type="button" onClick={() => { setMode('login'); setError(''); window.location.hash = ''; }} className="text-cyan-400 hover:underline">
+              ← User Login
+            </button>
+          ) : (
+            <button type="button" onClick={() => { setMode('superadmin'); setError(''); window.location.hash = '#superadmin'; }} className="text-zinc-400 hover:text-cyan-300">
+              Super Admin Portal →
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

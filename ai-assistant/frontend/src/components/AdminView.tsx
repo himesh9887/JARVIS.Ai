@@ -115,10 +115,10 @@ export default function AdminView() {
         <div className="space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[
-              { label: 'Total Users', value: stats.totalUsers },
+              { label: 'Total Registered Users', value: stats.totalUsers },
+              { label: 'Contact Numbers Saved', value: stats.usersWithPhone ?? 0 },
               { label: 'Active Sessions', value: stats.activeUsers },
               { label: 'Daily / Total Requests', value: `${stats.dailyRequests ?? 0} / ${stats.totalRequests}` },
-              { label: 'Total Tokens / Chars', value: stats.totalTokens.toLocaleString() },
             ].map((k) => (
               <div key={k.label} className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
                 <div className="text-[11px] text-zinc-400 mb-1">{k.label}</div>
@@ -199,20 +199,50 @@ export default function AdminView() {
               <thead className="border-b border-zinc-800 text-zinc-400 uppercase">
                 <tr>
                   <th className="text-left p-3">Name</th>
-                  <th className="text-left p-3">Email</th>
-                  <th className="text-left p-3">Role</th>
-                  <th className="text-left p-3">Chats / Reqs</th>
+                  <th className="text-left p-3">Email &amp; Contact</th>
+                  <th className="text-left p-3">Talk / Feature Access</th>
                   <th className="text-left p-3">Plan</th>
                   <th className="text-left p-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => (
+                {users.map((u) => {
+                  let acc: Record<string, boolean> = { jarvis: true, voice: true, whatsapp: true, mobile: true, coding: true, research: true };
+                  try { if (u.access_json) acc = { ...acc, ...JSON.parse(u.access_json) }; } catch {}
+                  return (
                   <tr key={u.id} className="border-b border-zinc-800/50 last:border-0">
-                    <td className="p-3 font-medium">{u.display_name}</td>
-                    <td className="p-3 text-zinc-400 font-mono">{u.email}</td>
-                    <td className="p-3 capitalize">{u.role}</td>
-                    <td className="p-3 font-mono">{u.conversation_count ?? 0} / {u.request_count ?? 0}</td>
+                    <td className="p-3 font-medium">
+                      <div>{u.display_name}</div>
+                      <div className="text-[10px] text-zinc-500 font-mono">{u.conversation_count ?? 0} chats · {u.request_count ?? 0} reqs</div>
+                    </td>
+                    <td className="p-3 text-zinc-400 font-mono">
+                      <div>{u.email}</div>
+                      {u.phone && <div className="text-[10px] text-cyan-300">{u.phone}</div>}
+                    </td>
+                    <td className="p-3 space-y-1.5">
+                      <button
+                        onClick={async () => { await api.adminUpdateUser(u.id, { chat_enabled: u.chat_enabled === 0 }); loadAll(); }}
+                        className={`text-[10px] px-2 py-0.5 rounded-full border ${u.chat_enabled === 0 ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'}`}
+                      >
+                        {u.chat_enabled === 0 ? 'Talk Muted' : 'Talk Active'}
+                      </button>
+                      <div className="flex flex-wrap gap-1.5 text-[10px]">
+                        {(['jarvis', 'voice', 'whatsapp', 'mobile', 'coding', 'research'] as const).map((feat) => (
+                          <label key={feat} className="inline-flex items-center gap-1 text-zinc-300">
+                            <input
+                              type="checkbox"
+                              checked={acc[feat] !== false}
+                              onChange={async () => {
+                                const next = { ...acc, [feat]: acc[feat] === false };
+                                await api.adminUpdateUser(u.id, { access: next });
+                                loadAll();
+                              }}
+                            />
+                            {feat}
+                          </label>
+                        ))}
+                      </div>
+                    </td>
                     <td className="p-3">
                       <select value={u.plan} onChange={async (e) => { await api.adminUpdateUser(u.id, { plan: e.target.value }); loadAll(); }} className="rounded-lg bg-zinc-950 border border-zinc-700 px-2 py-1 text-xs">
                         <option value="free">free</option>
@@ -220,24 +250,42 @@ export default function AdminView() {
                         <option value="enterprise">enterprise</option>
                       </select>
                     </td>
-                    <td className="p-3 flex items-center gap-1.5">
-                      <button
-                        onClick={async () => {
-                          const pw = window.prompt(`New password for ${u.email} (min 8 chars):`);
-                          if (!pw || pw.length < 8) return;
-                          await api.adminUpdateUser(u.id, { password: pw });
-                          setUserMsg(`Password updated for ${u.email}`);
-                        }}
-                        className="text-xs px-2.5 py-1 rounded-lg border border-cyan-500/40 text-cyan-300"
-                      >
-                        Reset PW
-                      </button>
-                      <button onClick={async () => { await api.adminUpdateUser(u.id, { is_blocked: !u.is_blocked }); loadAll(); }} className={`text-xs px-2.5 py-1 rounded-lg border ${u.is_blocked ? 'border-emerald-500/40 text-emerald-400' : 'border-red-500/40 text-red-400'}`}>
-                        {u.is_blocked ? 'Unblock' : 'Block'}
-                      </button>
+                    <td className="p-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          onClick={async () => {
+                            const pw = window.prompt(`New password for ${u.email} (min 8 chars):`);
+                            if (!pw || pw.length < 8) return;
+                            await api.adminUpdateUser(u.id, { password: pw });
+                            setUserMsg(`Password updated for ${u.email}`);
+                          }}
+                          className="text-xs px-2 py-1 rounded-lg border border-cyan-500/40 text-cyan-300"
+                        >
+                          Reset PW
+                        </button>
+                        <button onClick={async () => { await api.adminUpdateUser(u.id, { is_blocked: !u.is_blocked }); loadAll(); }} className={`text-xs px-2 py-1 rounded-lg border ${u.is_blocked ? 'border-emerald-500/40 text-emerald-400' : 'border-amber-500/40 text-amber-300'}`}>
+                          {u.is_blocked ? 'Activate' : 'Suspend'}
+                        </button>
+                        <button
+                          onClick={async () => {
+                            if (!window.confirm(`Permanently delete ${u.email}?`)) return;
+                            try {
+                              await api.adminDeleteUser(u.id);
+                              loadAll();
+                            } catch (err: any) {
+                              setUserMsg(err?.message || 'Delete failed');
+                            }
+                          }}
+                          className="text-xs px-2 py-1 rounded-lg border border-red-500/40 text-red-400"
+                          title="Delete Account"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

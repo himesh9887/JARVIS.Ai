@@ -110,6 +110,49 @@ authRouter.post('/login', (req, res) => {
   });
 });
 
+// Dedicated Super Admin Portal login (separate credentials from normal user accounts)
+authRouter.post('/superadmin-login', (req, res) => {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Super Admin email and password are required' });
+    return;
+  }
+  const emailInput = parsed.data.email.trim().toLowerCase();
+  const pwInput = parsed.data.password;
+  const db = getDb();
+
+  // 1. Check dedicated SUPERADMIN_EMAIL / SUPERADMIN_PASSWORD from env if configured
+  if (env.superadminPassword && emailInput === env.superadminEmail && pwInput === env.superadminPassword) {
+    let sa = db.prepare('SELECT id, email, display_name, phone, role, plan, is_blocked FROM users WHERE LOWER(email) = ?').get(env.superadminEmail) as any;
+    if (!sa) {
+      const id = newId('usr');
+      db.prepare('INSERT INTO users (id, email, password_hash, display_name, phone, role, plan) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, env.superadminEmail, hashPassword(env.superadminPassword), 'Super Admin', '', 'superadmin', 'enterprise');
+      db.prepare('INSERT INTO user_profiles (user_id) VALUES (?)').run(id);
+      db.prepare('INSERT OR IGNORE INTO admin_users (user_id) VALUES (?)').run(id);
+      sa = db.prepare('SELECT id, email, display_name, phone, role, plan, is_blocked FROM users WHERE id = ?').get(id);
+    }
+    const sessionToken = issueSession(sa.id, req, res);
+    writeAudit('auth.superadmin_login', { userId: sa.id, ip: req.ip });
+    res.json({ sessionToken, user: sa });
+    return;
+  }
+
+  // 2. Otherwise allow existing superadmin DB account ONLY
+  const user = db.prepare("SELECT id, email, password_hash, display_name, phone, role, plan, is_blocked FROM users WHERE LOWER(email) = ? AND role = 'superadmin'").get(emailInput) as any;
+  if (!user || !verifyPassword(pwInput, user.password_hash)) {
+    writeAudit('auth.superadmin_login_failed', { ip: req.ip, details: { emailInput } });
+    res.status(401).json({ error: 'Invalid Super Admin email or password' });
+    return;
+  }
+  const sessionToken = issueSession(user.id, req, res);
+  writeAudit('auth.superadmin_login', { userId: user.id, ip: req.ip });
+  res.json({
+    sessionToken,
+    user: { id: user.id, email: user.email, display_name: user.display_name, phone: user.phone || '', role: user.role, plan: user.plan },
+  });
+});
+
 authRouter.post('/logout', (req, res) => {
   if (req.sessionId) {
     getDb().prepare('DELETE FROM user_sessions WHERE id = ?').run(req.sessionId);

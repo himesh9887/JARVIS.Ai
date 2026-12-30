@@ -52,6 +52,11 @@ export const api = {
     if (res.sessionToken) setStoredToken(res.sessionToken);
     return res;
   },
+  superAdminLogin: async (email: string, password: string) => {
+    const res = await json<{ user: any; sessionToken?: string }>('/api/auth/superadmin-login', opts('POST', { email, password }));
+    if (res.sessionToken) setStoredToken(res.sessionToken);
+    return res;
+  },
   logout: async () => {
     try {
       return await json<{ ok: boolean }>('/api/auth/logout', opts('POST'));
@@ -141,6 +146,8 @@ export const api = {
     json<{ user: any }>('/api/admin/users', opts('POST', payload)),
   adminUpdateUser: (id: string, payload: Record<string, unknown>) =>
     json<{ user: any }>(`/api/admin/users/${id}`, opts('PATCH', payload)),
+  adminDeleteUser: (id: string) =>
+    json<{ ok: boolean }>(`/api/admin/users/${id}`, opts('DELETE')),
   adminProviders: () => json<{ providers: any[]; models: any[] }>('/api/admin/providers'),
   adminUpdateProvider: (id: string, payload: Record<string, unknown>) =>
     json<{ ok: boolean }>(`/api/admin/providers/${id}`, opts('PATCH', payload)),

@@ -19,6 +19,8 @@ export const env = {
 
   adminEmail: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
   adminPassword: process.env.ADMIN_PASSWORD || '',
+  superadminEmail: (process.env.SUPERADMIN_EMAIL || 'superadmin@jarvis.local').trim().toLowerCase(),
+  superadminPassword: process.env.SUPERADMIN_PASSWORD || '',
 
   defaultAiProvider: (process.env.DEFAULT_AI_PROVIDER || 'openrouter').toLowerCase(),
   openrouterApiKey: process.env.OPENROUTER_API_KEY || '',

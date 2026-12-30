@@ -199,6 +199,10 @@ jarvisRouter.get('/agents', (req, res) => {
 });
 
 jarvisRouter.post('/orchestrate', async (req, res) => {
+  if (req.user?.chat_enabled === 0) {
+    res.status(403).json({ error: 'Your talk/chat access has been paused by Super Admin.' });
+    return;
+  }
   const schema = z.object({
     prompt: z.string().min(1).max(4000),
     confirmed: z.boolean().optional(),
