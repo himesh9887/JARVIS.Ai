@@ -34,6 +34,11 @@ export function parseReminderCommand(prompt: string, userId?: string): ParsedRem
   if (!raw) return null;
   const lower = raw.toLowerCase();
 
+  // Never hijack system power commands ("1 mint baad laptop shutdown kr dena") as reminders
+  if (/\b(shutdown|shut\s*down|restart|reboot|sleep|hibernate|lock\s+screen)\b/i.test(lower) || /शटडाउन|लैपटॉप\s*बंद/.test(raw)) {
+    return null;
+  }
+
   const hasTimeUnit = /\b\d+(?:\.\d+)?\s*(?:sec|secs|second|seconds|min|mins|mint|mints|mnt|minute|minutes|hr|hrs|hour|hours|ghanta|ghante|मिनट|सेकंड|घंटे)\b/i.test(raw) || /\b\d{1,2}(?::\d{2})?\s*(?:am|pm|baje|बजे)\b/i.test(raw);
   const hasReminderIntent =
     /\b(yaad\s*dila|yaad\s*karwa|remind|reminder|alarm|timer|baad\b|mein\b|after\b|baje\b)\b/i.test(lower) ||

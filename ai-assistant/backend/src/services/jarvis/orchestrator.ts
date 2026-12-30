@@ -967,7 +967,19 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       }
 
       if (powerReq && !powerReq.hasExtraTask && opts.confirmed) {
-        const delaySeconds = 15;
+        const tm = opts.prompt.match(/(\d+(?:\.\d+)?)\s*(sec|secs|second|seconds|min|mins|mint|mints|mnt|minute|minutes|hr|hrs|hour|hours|ghanta|ghante)\b/i);
+        let delaySeconds = 15;
+        if (tm) {
+          const n = Number(tm[1]);
+          const u = tm[2].toLowerCase();
+          if (Number.isFinite(n) && n > 0) {
+            delaySeconds = /^(sec|secs|second|seconds)$/.test(u)
+              ? Math.max(5, Math.round(n))
+              : /^(hr|hrs|hour|hours|ghanta|ghante)$/.test(u)
+                ? Math.min(24 * 3600, Math.round(n * 3600))
+                : Math.min(24 * 3600, Math.round(n * 60));
+          }
+        }
         const r = await callDesktopAgent(userId, '/system/power', {
           method: 'POST',
           permissionKey: 'openApps',
