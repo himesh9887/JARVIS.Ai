@@ -19,14 +19,14 @@ export interface DesktopPermissions {
 }
 
 export const DEFAULT_DESKTOP_PERMISSIONS: DesktopPermissions = {
-  openApps: false,
+  openApps: true,
   fileRead: false,
   fileWrite: false,
-  screenCapture: false,
-  windowManagement: false,
-  openUrls: false,
+  screenCapture: true,
+  windowManagement: true,
+  openUrls: true,
   devTasks: false,
-  autoSendWhatsApp: false,
+  autoSendWhatsApp: true,
 };
 
 function isLoopbackUrl(raw: string): boolean {

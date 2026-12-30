@@ -856,7 +856,9 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
         logStep(runId, 'desktop', r.ok ? 'completed' : 'failed', r.ok ? `Sent WhatsApp to ${waCmd.recipient}` : (r.error || 'Failed'), waCmd.message, Date.now() - t0);
         const cleanErr = /window not found or minimized to tray/i.test(r.error || '')
           ? `WhatsApp Desktop abhi screen par open nahi hai (tray/background mein band hai) aur **${waCmd.recipient}** abhi synced contacts mein nahi mila. Ek baar **WhatsApp Desktop** open karein, ya **JARVIS -> WhatsApp** tab mein **Disconnect -> Connect** karke saare contacts sync kar lein (ya seedha mobile number dekar bhejein).`
-          : (r.error || 'Unknown error');
+          : /not running|ECONNREFUSED|fetch failed/i.test(r.error || '')
+            ? `**${waCmd.recipient}** ko direct message bhejne ke liye **JARVIS -> WhatsApp** tab mein apna WhatsApp ek baar **Connect (QR scan)** kar lein — uske baad mobile aur laptop dono se seedha message chala jayega!`
+            : (r.error || 'Unknown error');
         const reply = r.ok
           ? `Done! WhatsApp Desktop open karke **${waCmd.recipient}** ko message type & send kar diya: **"${waCmd.message}"** ✅`
           : `WhatsApp message send nahi ho paya: ${cleanErr}`;
