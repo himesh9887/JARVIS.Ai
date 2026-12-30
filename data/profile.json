@@ -1,0 +1,11 @@
+{
+  "name": "Himesh Rajput",
+  "preferred_address": "jii sir",
+  "languages": "Hindi, Hinglish, English",
+  "timezone": "Asia/Kolkata (IST)",
+  "bio": "Creator of ZARA AI Assistant.",
+  "goals": "Build a personal multi-agent AI assistant with full laptop control, live research, and mobile access.",
+  "preferences": "Respectful warm tone ('aap' / 'boss'), concise voice-friendly answers, fast direct execution, honest tool results.",
+  "custom_instructions": "When speaking Hindi, use natural polite Hindi. For technical topics, keep standard English technical words (API, Python, Git, file, folder, browser). Always delegate specialized work to the right team agent.",
+  "contacts": {}
+}

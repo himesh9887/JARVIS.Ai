@@ -1,0 +1,36 @@
+# Core
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+websockets>=13.0
+python-dotenv>=1.0.0
+pydantic>=2.0.0
+
+# AI Providers
+openai>=1.40.0
+google-genai>=1.0.0
+
+# Memory & Storage
+aiosqlite>=0.20.0
+
+# Computer Control
+pyautogui>=0.9.54
+Pillow>=10.0.0
+pyperclip>=1.9.0
+
+# Web Search
+duckduckgo-search>=6.0.0
+
+# Browser Automation
+# After pip install, run once: python -m playwright install chromium
+playwright>=1.62.0
+
+# Voice
+edge-tts>=7.4.2
+
+# Utilities
+httpx>=0.27.0
+psutil>=6.0.0
+
+# Testing
+pytest>=8.0.0
+pytest-asyncio>=0.24.0

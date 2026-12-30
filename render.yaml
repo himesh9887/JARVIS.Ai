@@ -1,0 +1,33 @@
+# ============================================================
+# ZARA AI Backend — Render Deployment Blueprint
+# Deploy the backend here; deploy `frontend/` on Vercel.
+# ============================================================
+services:
+  - type: web
+    name: zara-ai-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-render.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: HOST
+        value: 0.0.0.0
+      - key: AI_PROVIDER
+        value: openrouter
+      - key: OPENROUTER_MODEL
+        value: openrouter/free
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: PAIRING_TOKEN
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: TTS_PROVIDER
+        value: edge
+      - key: TTS_VOICE
+        value: en-IN-NeerjaNeural

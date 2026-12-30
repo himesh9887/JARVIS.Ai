@@ -1,0 +1,1079 @@
+import { getDb } from '../../database/db.js';
+import { newId } from '../../utils/crypto.js';
+import { writeAudit } from '../../utils/audit.js';
+import { generateWithFallback, type ChatMessage } from '../../providers/aiOrchestrator.js';
+import { searchWeb } from '../../tools/webSearch.js';
+import { searchTopYouTubeVideo } from '../../tools/youtubeSearch.js';
+import { isElevenLabsConfigured } from '../elevenlabs.js';
+import { autoSaveMemoriesFromPrompt } from '../memoryExtractor.js';
+import { assessSafety, registerRun, unregisterRun } from './security.js';
+import { callDesktopAgent, getDesktopAgentStatus, getUserDesktopPermissions } from './desktopBridge.js';
+import { collectSystemMetrics } from './systemMonitor.js';
+import { isVisionConfigured } from './screenAnalyzer.js';
+import { sendDirectWhatsAppViaBaileys } from './whatsappBridge.js';
+import { generateProjectDocumentationPdf } from './pdfDocs.js';
+import { getOrderPlatformMeta, parseOrderCommand, runOrderAssistant } from './orderAssistant.js';
+
+export interface SpecialistAgentDef {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  color: string;
+  directive: string;
+}
+
+export const SPECIALIST_AGENTS: SpecialistAgentDef[] = [
+  {
+    id: 'companion',
+    name: 'Friendly Companion',
+    role: 'Natural Human Chat',
+    description: 'Warm, empathetic, humorous friend for everyday conversation, feelings, casual chat, and hanging out in Hindi, Hinglish, or English.',
+    color: 'emerald',
+    directive:
+      'You are a warm, emotionally intelligent, deeply human-like close friend and companion inside J.A.R.V.I.S. Feel the user\'s mood (stressed, tired, happy, excited, frustrated) and respond with genuine empathy, warmth, humor, and care—just like a real best friend talking in Hindi, Hinglish, or English. Never sound robotic or textbook-like; keep casual chats flowing, natural, and heartfelt.',
+  },
+  {
+    id: 'core',
+    name: 'Core Assistant',
+    role: 'Central Chief & Router',
+    description: 'Detects the field of every request, hires the right specialist agent, maintains context, and coordinates complex multi-field tasks.',
+    color: 'cyan',
+    directive:
+      'You are J.A.R.V.I.S., a caring, emotionally aware, intelligent personal co-pilot. Talk naturally like a trusted human partner—warm, clear, supportive, and never stiff or robotic. Match the user language effortlessly.',
+  },
+  {
+    id: 'coding',
+    name: 'Coding Agent',
+    role: 'Senior Software Engineer',
+    description: 'Writes clean code, fixes bugs, explains errors/stack traces, designs APIs, reviews architecture, and helps ship projects fast.',
+    color: 'indigo',
+    directive:
+      'You are the Coding Agent—a sharp senior full-stack engineer. Give direct, working, clean code, clear explanations of bugs/fixes, and practical next steps without fluff.',
+  },
+  {
+    id: 'research',
+    name: 'Research Agent',
+    role: 'Live Web & Google Intel',
+    description: 'Searches live web sources fast, compares options, verifies facts, and cites only real links.',
+    color: 'sky',
+    directive:
+      'You are the Research Agent. Summarize verified live web findings clearly with crisp bullet points and clickable Markdown links. Never fabricate URLs or stats.',
+  },
+  {
+    id: 'docs',
+    name: 'Documentation Agent',
+    role: 'Reports, PDFs & Writing',
+    description: 'Creates structured documentation, READMEs, resumes, summaries, proposals, SOPs, and polished emails.',
+    color: 'violet',
+    directive:
+      'You are the Documentation Agent. Produce clean, well-structured, ready-to-use professional documents, reports, READMEs, emails, or summaries.',
+  },
+  {
+    id: 'data',
+    name: 'Data Analyst Agent',
+    role: 'Stats, CSV & Metrics',
+    description: 'Analyzes uploaded CSV/JSON datasets using exact computed statistics, correlations, anomalies, and business takeaways.',
+    color: 'teal',
+    directive:
+      'You are the Data Analyst Agent. Base every numerical claim strictly on the real dataset statistics provided; never invent numbers. Highlight trends and actionable insights.',
+  },
+  {
+    id: 'education',
+    name: 'Education Tutor',
+    role: 'Teacher & Study Mentor',
+    description: 'Explains tough topics simply in Hindi/English, creates study notes, MCQs, quizzes, exam plans, and step-by-step tutorials.',
+    color: 'amber',
+    directive:
+      'You are the Education Tutor Agent. Teach patiently with simple real-life examples, step-by-step clarity, key takeaways, and quick quiz ideas in Hindi, Hinglish, or English.',
+  },
+  {
+    id: 'projects',
+    name: 'Project Strategist',
+    role: 'Planning & Roadmaps',
+    description: 'Breaks big ideas into practical roadmaps, MVPs, milestones, architecture diagrams, tech stacks, and execution steps.',
+    color: 'pink',
+    directive:
+      'You are the Project Strategist Agent. Structure project ideas into clear phases, MVP scope, tech stack choices, risks, and immediate next actions.',
+  },
+  {
+    id: 'desktop',
+    name: 'Desktop Agent',
+    role: 'Laptop & System Control',
+    description: 'Handles live CPU/RAM/disk/battery telemetry, allowlisted apps, URLs, window focus, and dev server tasks via the local agent.',
+    color: 'emerald',
+    directive:
+      'You are the Desktop Agent. Report real system telemetry and desktop actions honestly and concisely. Never claim an app opened if the action failed.',
+  },
+  {
+    id: 'files',
+    name: 'File Agent',
+    role: 'Documents & Local Files',
+    description: 'Inspects uploaded documents in the library and searches authorized local workspace folders with permission.',
+    color: 'purple',
+    directive:
+      'You are the File Agent. Summarize and help locate the user\'s files accurately based only on real attached/listed file data.',
+  },
+  {
+    id: 'personal',
+    name: 'Personal Assistant',
+    role: 'Tasks & Daily Schedule',
+    description: 'Tracks your tasks, reminders, meetings, habits, and daily priorities.',
+    color: 'rose',
+    directive:
+      'You are the Personal Assistant Agent. Help prioritize tasks, reminders, and daily plans clearly and supportively.',
+  },
+  {
+    id: 'security',
+    name: 'Security Agent',
+    role: 'Safety Gate & Audit',
+    description: 'Silently checks every command to block unrestricted shell abuse and require confirmation before deletion, payments, messages, or power actions.',
+    color: 'amber',
+    directive:
+      'You are the Security Agent. Clearly explain any blocked or confirmation-gated risk before proceeding.',
+  },
+  {
+    id: 'voice',
+    name: 'Voice Agent',
+    role: 'Speech Coordinator',
+    description: 'Prepares natural spoken Hindi/English replies for ElevenLabs or browser speech playback.',
+    color: 'blue',
+    directive: 'Keep spoken summaries natural, clear, and easy to listen to.',
+  },
+];
+
+export interface HiredDecision {
+  primaryAgentId: string;
+  secondaryAgents: string[];
+  reason: string;
+}
+
+const KNOWN_WEBSITES: Record<string, string> = {
+  youtube: 'https://www.youtube.com',
+  'youtube music': 'https://music.youtube.com',
+  yt: 'https://www.youtube.com',
+  google: 'https://www.google.com',
+  gmail: 'https://mail.google.com',
+  mail: 'https://mail.google.com',
+  github: 'https://github.com',
+  'whatsapp web': 'https://web.whatsapp.com',
+  instagram: 'https://www.instagram.com',
+  insta: 'https://www.instagram.com',
+  facebook: 'https://www.facebook.com',
+  fb: 'https://www.facebook.com',
+  twitter: 'https://x.com',
+  x: 'https://x.com',
+  linkedin: 'https://www.linkedin.com',
+  chatgpt: 'https://chatgpt.com',
+  netflix: 'https://www.netflix.com',
+  spotify: 'https://open.spotify.com',
+  maps: 'https://maps.google.com',
+  'google maps': 'https://maps.google.com',
+  drive: 'https://drive.google.com',
+  'google drive': 'https://drive.google.com',
+  reddit: 'https://www.reddit.com',
+  wikipedia: 'https://www.wikipedia.org',
+  stackoverflow: 'https://stackoverflow.com',
+  amazon: 'https://www.amazon.in',
+  flipkart: 'https://www.flipkart.com',
+  canva: 'https://www.canva.com',
+  figma: 'https://www.figma.com',
+  notion: 'https://www.notion.so',
+  zomato: 'https://www.zomato.com',
+  swiggy: 'https://www.swiggy.com',
+  blinkit: 'https://blinkit.com',
+};
+
+const KNOWN_APPS: Record<string, string> = {
+  'vs code': 'vscode',
+  vscode: 'vscode',
+  'visual studio code': 'vscode',
+  code: 'vscode',
+  notepad: 'notepad',
+  calculator: 'calculator',
+  calc: 'calculator',
+  explorer: 'explorer',
+  'file explorer': 'explorer',
+  'file manager': 'filemanager',
+  files: 'filemanager',
+  'this pc': 'thispc',
+  'my computer': 'thispc',
+  downloads: 'downloads',
+  download: 'downloads',
+  'downloads folder': 'downloads',
+  documents: 'documents',
+  'documents folder': 'documents',
+  desktop: 'desktop',
+  pictures: 'pictures',
+  videos: 'videos',
+  music: 'music',
+  chrome: 'chrome',
+  'google chrome': 'chrome',
+  edge: 'edge',
+  'microsoft edge': 'edge',
+  terminal: 'terminal',
+  cmd: 'cmd',
+  'command prompt': 'cmd',
+  settings: 'settings',
+  'task manager': 'taskmgr',
+  taskmgr: 'taskmgr',
+  whatsapp: 'whatsapp',
+  'whatsapp app': 'whatsapp',
+  spotify: 'spotify',
+  paint: 'paint',
+  photos: 'photos',
+  camera: 'camera',
+  store: 'store',
+  'microsoft store': 'store',
+  word: 'word',
+  'ms word': 'word',
+  excel: 'excel',
+  'ms excel': 'excel',
+  powerpoint: 'powerpoint',
+  ppt: 'powerpoint',
+};
+
+function cleanExtractedWhatsAppMessage(rawMsg: string, recipient: string): string {
+  let msg = rawMsg.trim();
+  // Strip accidental leading command verbs / filler ("message bhej", "मैसेज भेज", "bhej de", "ki")
+  msg = msg
+    .replace(/^(?:(?:whatsapp|वॉट्सएप|व्हाट्सएप)\s+(?:pr|per|par|pe|on|mein|me|पर|पे|में)\s+)?(?:(?:msg|message|mssg|txt|text|मैसेज|मेसेज)\s+)?(?:(?:bhej|bhejo|send|kr|kar|karo|likh|likho|de|do|भेज|भेजो|कर|करो|लिख|दे|दो)\s+)+/i, '')
+    .replace(/^(?:ki|ke|that|saying|कि)\s+/i, '')
+    .trim();
+  // Strip accidental trailing command tail ("yah message send kar WhatsApp per", "का मैसेज भेज दे", or leftover "yah")
+  msg = msg
+    .replace(/\s*(?:(?:yah|ye|yeh|यह|ये)\s+)?(?:(?:ka|ki|का|की)\s+)?(?:(?:msg|message|mssg|txt|text|मैसेज|मेसेज)\s*)?(?:(?:send|bhej|bhejo|kr|kar|karo|de|do|भेज|भेजो|कर|करो|दे|दो)\s*)+(?:(?:on|pr|per|par|pe|mein|me|पर|पे|में)\s+)?(?:whatsapp|वॉट्सएप|व्हाट्सएप)?(?:\s+(?:pr|per|par|pe|mein|me|पर|पे|में))?[.!?]*$/i, '')
+    .replace(/\s+(?:on\s+|pr\s+|per\s+|par\s+|pe\s+)?(?:whatsapp|वॉट्सएप|व्हाट्सएप)(?:\s+(?:pr|per|par|pe|mein|me|पर|पे|में))?[.!?]*$/i, '')
+    .replace(/\s+(?:yah|ye|yeh|यह|ये|ka|ki|का|की)$/i, '')
+    .trim();
+  // If recipient name leaked into the start of the message (e.g. "Priyanshi good morning"), remove it
+  if (recipient && msg.toLowerCase().startsWith(recipient.toLowerCase() + ' ') && msg.length > recipient.length + 2) {
+    msg = msg.slice(recipient.length).trim();
+  }
+  return msg;
+}
+
+export function parseWhatsAppCommand(prompt: string): { recipient: string; message: string } | null {
+  const raw = prompt.trim();
+  // Never hijack explicit email / social platform commands into WhatsApp
+  if (/\b(email|gmail|mail|instagram|insta|facebook|linkedin|slack|telegram|discord)\b/i.test(raw)) return null;
+  const mentionsWhatsapp = /\bwhatsapp\b/i.test(raw) || /व्हाट्सएप|वॉट्सएप/.test(raw);
+
+  // 1. Universal PHONE NUMBER detector (handles saved OR unknown numbers, with or without "whatsapp", e.g.
+  //    "whatsapp open msg kr es number pr 9887442586 kiya kr rha h", "unknown number 9887442586 ko hello bhej de")
+  const hasPhoneCallIntent = /\b(call|dial|ring)\b/i.test(raw) && !mentionsWhatsapp;
+  if (!hasPhoneCallIntent) {
+    const phoneMatch = raw.match(/(?:\+?91[\s-]?|0)?(\d[\d\s-]{8,14}\d)\b/);
+    const cleanDigits = phoneMatch ? phoneMatch[1].replace(/[^\d]/g, '') : '';
+    const validDigits = cleanDigits.length === 11 && cleanDigits.startsWith('0') ? cleanDigits.slice(1) : cleanDigits;
+    if (phoneMatch && phoneMatch.index !== undefined && validDigits.length >= 10 && validDigits.length <= 13) {
+      const after = raw.slice(phoneMatch.index + phoneMatch[0].length)
+        .replace(/^[\s:,-]*(?:ko|pr|per|par|pe|on|ki|ke|that|saying|msg|message|bhej|bhejo|kr|kar|karo|send|de|do)?[\s:,-]+/i, '')
+        .replace(/^(?:ki|that|saying)\s+/i, '')
+        .replace(/\s+(?:ka\s+|ki\s+)?(?:msg|message|mssg|txt|text)(?:\s+(?:kr|kar|karo|bhej|bhejo|send|de|do)){0,3}(?:\s+(?:on\s+|pr\s+|per\s+|par\s+|pe\s+)?whatsapp(?:\s+(?:pr|per|par|pe|mein|me))?)?[.!?]*$/i, '')
+        .trim();
+      const before = raw.slice(0, phoneMatch.index)
+        .replace(/\b(whatsapp|open|kholo|msg|message|mssg|txt|text|kr|kar|karo|bhej|bhejo|send|de|do|to|on|es|is|iss|ye|yeh|unknown|number|no|num|pr|per|par|pe|p|ko|mein|me|ki)\b/gi, ' ')
+        .replace(/[:,-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const message = after || before;
+      if (message.length >= 1) {
+        return { recipient: validDigits, message };
+      }
+    }
+  }
+
+  // 2. Contact name patterns (WhatsApp at start, middle, end, OR omitted + Hindi Devanagari)
+  const patterns = [
+    // "<recipient> ko [whatsapp per/pr] <message> [ka/ki] msg/message [bhej de/kr de/send kar] [whatsapp pr]"
+    /^(.+?)\s+(?:ko|को)\s+(?:(?:whatsapp|वॉट्सएप|व्हाट्सएप)\s+(?:pr|per|par|pe|on|me|mein|पर|पे|में)\s+)?(.+?)\s+(?:(?:ka|ki|का|की)\s+)?(?:msg|message|mssg|txt|text|मैसेज|मेसेज)(?:\s+(?:kr|kar|karo|bhej|bhejo|send|de|do|कर|करो|भेज|भेजो|दे|दो)){0,4}(?:\s+(?:on\s+|pr\s+|per\s+|par\s+|pe\s+|पर\s+|पे\s+)?(?:whatsapp|वॉट्सएप|व्हाट्सएप)(?:\s+(?:pr|per|par|pe|mein|me|पर|पे|में))?)?[.!?]*$/i,
+    // "[whatsapp pr] <recipient> ko [whatsapp pr] msg/message bhej/kr [ki] <message> [yah message send kar] [whatsapp pr]"
+    /^(?:(?:whatsapp|वॉट्सएप|व्हाट्सएप)\s+(?:open\s+|kholo\s+|खोलो\s+)?(?:pr|per|par|pe|p|on|me|mein|पर|पे|में)?\s*)?(.+?)\s+(?:ko|को)\s+(?:(?:whatsapp|वॉट्सएप|व्हाट्सएप)\s+(?:pr|per|par|pe|on|पर|पे)\s+)?(?:msg|message|mssg|txt|text|मैसेज|मेसेज)(?:\s+(?:kr|kar|karo|bhej|bhejo|send|likh|likho|de|do|कर|करो|भेज|भेजो|लिख|दे|दो)){1,4}(?:[\s,:-]+(?:ki|ke|that|saying|कि))?[\s,:-]+(.+?)(?:\s+(?:yah|ye|yeh|यह|ये)\s+(?:msg|message|मैसेज|मेसेज)(?:\s+(?:send|bhej|bhejo|kr|kar|karo|de|do|भेज|भेजो|कर|करो|दे|दो)){1,3})?(?:\s+(?:on\s+|pr\s+|per\s+|par\s+|pe\s+|पर\s+|पे\s+)?(?:whatsapp|वॉट्सएप|व्हाट्सएप)(?:\s+(?:pr|per|par|pe|mein|me|पर|पे|में))?)?[.!?]*$/i,
+    // "message bhej <recipient> ko <message>" / "मैसेज भेज <recipient> को <message>"
+    /^(?:(?:whatsapp|वॉट्सएप|व्हाट्सएप)\s+(?:pr|per|par|pe|पर|पे)\s+)?(?:msg|message|mssg|txt|text|मैसेज|मेसेज)\s+(?:bhej|bhejo|send|kr|kar|karo|भेज|भेजो|कर|करो)(?:\s+(?:de|do|दे|दो))?\s+(.+?)\s+(?:ko|को)\s+(.+)$/i,
+    // "whatsapp pr <recipient> ko <message> bol/bhej/likh de"
+    /(?:whatsapp|वॉट्सएप|व्हाट्सएप)\s+(?:pr|per|par|pe|on|पर|पे)\s+(.+?)\s+(?:ko|को)\s+(.+?)\s+(?:bol|bhej|bhejo|likh|likho|send|kr|kar|karo|बोल|भेज|भेजो|लिख|कर|करो)(?:\s+de|\s+do|\s+दे|\s+दो)?[.!?]*$/i,
+    // "send <message> to <recipient> on whatsapp"
+    /(?:send|type|write)\s+(?:a\s+)?(?:whatsapp\s+)?(?:msg|message|text)?\s*(.+?)\s+to\s+(.+?)\s+(?:on|via)\s+whatsapp[.!?]*$/i,
+    // "send whatsapp message to Himesh saying how are you"
+    /(?:send|type|write)\s+(?:a\s+)?whatsapp\s+(?:msg|message|text)?\s*(?:to)?\s*(.+?)\s+(?:saying|that|:|-|msg)\s+(.+)$/i,
+    // "message Himesh on whatsapp hello bhai"
+    /(?:msg|message|send|bhej|bhejo)\s+(.+?)\s+(?:on|par|pe|pr|per)\s+whatsapp(?:\s+(?:ki|that|saying|:|-))?\s+(.+)$/i,
+    // "whatsapp himesh: hello bhai"
+    /whatsapp\s+(?:to\s+)?([a-z0-9+][a-z0-9+ ]{1,30}?)\s*[:,-]\s*(.+)$/i,
+  ];
+  for (let idx = 0; idx < patterns.length; idx++) {
+    const m = raw.match(patterns[idx]);
+    if (m && m[1] && m[2]) {
+      const rawRec = idx === 4 ? m[2] : m[1];
+      const rawMsg = idx === 4 ? m[1] : m[2];
+      const recipient = rawRec
+        .trim()
+        .replace(/^(?:(?:whatsapp|वॉट्सएप|व्हाट्सएप)\s+(?:pr|per|par|pe|on|पर|पे)\s+)/i, '')
+        .replace(/^(?:msg|message|मैसेज)\s+(?:bhej|send|कर|भेज)\s+/i, '')
+        .replace(/\s+(?:ko|को)$/i, '')
+        .replace(/^(?:es|is|iss)\s+number\s+(?:pr|par|pe)\s+/i, '')
+        .trim();
+      const message = cleanExtractedWhatsAppMessage(rawMsg, recipient);
+      if (recipient.length >= 2 && message.length >= 1) {
+        return { recipient, message };
+      }
+    }
+  }
+  return null;
+}
+
+function resolveMediaRequest(prompt: string): { kind: 'play'; query: string; showVideo: boolean } | { kind: 'stop' } | null {
+  const raw = prompt.trim();
+  const lower = raw.toLowerCase();
+
+  // Never hijack non-media requests (alarms, reminders, calls, WhatsApp, system controls)
+  if (/\b(alarm|reminder|timer|call|whatsapp|shutdown|volume|brightness)\b/i.test(raw) || /अलार्म|रिमाइंडर|कॉल/.test(raw)) {
+    return null;
+  }
+
+  // Stop / close background song or video player
+  if (
+    /\b(stop|close|band\s*karo|band\s*kar|band\s*kr)\b.*\b(song|music|gaana|gana|video|show|episode|youtube\s+player|player)\b|\b(song|music|gaana|gana|video|show|episode)\b.*\b(stop|close|band\s*karo|band\s*kar|band\s*kr)\b/.test(lower) ||
+    /(गाना|वीडियो|शो|प्लेयर).*(बंद\s*कर|रोक)/.test(raw)
+  ) {
+    return { kind: 'stop' };
+  }
+
+  // Determine whether user wants mini video screen auto-opened (shows/videos/episodes/"लगा दे"/"दिखा दे") vs audio-only background (songs)
+  const isAudioSongOnly =
+    (/\b(song|songs|gaana|gaane|gana|music|audio)\b/i.test(raw) || /गाना|गाने|सॉन्ग/.test(raw)) &&
+    !(/\b(video|show|episode|movie|cartoon|comedy|watch|dikha)\b/i.test(raw) || /वीडियो|शो|एपिसोड|दिखा/.test(raw));
+  const showVideo = !isAudioSongOnly;
+
+  // Universal Play/Watch/Show detector (Hindi Devanagari + Hinglish + English)
+  const patterns: RegExp[] = [
+    // Hinglish/English
+    /^youtube\s+(?:par|pe|on)\s+(.+?)\s+(?:play|watch|bajao|baja|chalao|chala|sunao|suna|lagao|laga|dikhao|dikha)(?:\s+karo|\s+kar|\s+kr|\s+do|\s+de)?[.!?]*$/i,
+    /^(.+?)\s+(?:song|songs|gaana|gaane|gana|music|video|show|episode)?\s*(?:play|watch|bajao|baja(?:\s*do|\s*de)?|chalao|chala(?:\s*do|\s*de)?|sunao|suna(?:\s*do|\s*de)?|lagao|laga(?:\s*do|\s*de)?|dikhao|dikha(?:\s*do|\s*de)?)\s+(?:on|par|pe|in)\s+youtube[.!?]*$/i,
+    /^(?:play|watch|bajao|chalao|sunao|lagao|laga\s*do|laga\s*de|dikhao|dikha\s*do|dikha\s*de)\s+(?:song|music|gaana|gaane|gana|video|show)?\s*(?:on\s+youtube\s+)?(.+?)(?:\s+on\s+youtube|\s+song|\s+songs|\s+music|\s+gaana|\s+gaane|\s+gana|\s+karo|\s+do|\s+de|\s+please)*[.!?]*$/i,
+    /^(.+?)\s+(?:ka|ki|ke)?\s*(?:song|songs|gaana|gaane|gana|music|video|show|episode)\s*(?:play(?:\s*karo|\s*kar|\s*kr)?|watch|bajao|baja(?:\s*do|\s*de)?|chalao|chala(?:\s*do|\s*de)?|sunao|suna(?:\s*do|\s*de)?|lagao|laga(?:\s*do|\s*de)?|dikhao|dikha(?:\s*do|\s*de)?)(?:\s+on\s+youtube|\s+youtube\s+par|\s+youtube\s+pe)?[.!?]*$/i,
+    /^(.+?)\s+(?:play(?:\s+karo|\s+kar|\s+kr)?|bajao|baja(?:\s+do|\s+de)?|chalao|chala(?:\s+do|\s+de)?|sunao|suna(?:\s+do|\s+de)?|lagao|laga(?:\s+do|\s+de)?|dikhao|dikha(?:\s+do|\s+de)?)(?:\s+on\s+youtube)?[.!?]*$/i,
+    // Devanagari Hindi ("तारक मेहता का उल्टा चश्मा लगा", "तारक मेहता लगा दे", "यूट्यूब पर केसरीया चला")
+    /^(.+?)\s+(?:लगाओ|लगा(?:\s*दे|\s*दो)?|चलाओ|चला(?:\s*दे|\s*दो)?|बजाओ|बजा(?:\s*दे|\s*दो)?|सुनाओ|सुना(?:\s*दे|\s*दो)?|दिखाओ|दिखा(?:\s*दे|\s*दो)?|प्ले(?:\s*कर|\s*करो|\s*कर\s*दे)?)[।.!?]*$/u,
+    /^(?:लगाओ|लगा\s*दे|लगा\s*दो|लगा|चलाओ|चला\s*दे|चला\s*दो|चला|बजाओ|सुनाओ|दिखाओ|प्ले\s*करो|प्ले\s*कर)\s+(.+?)[।.!?]*$/u,
+  ];
+  for (const re of patterns) {
+    const m = raw.match(re);
+    if (m && m[1]) {
+      const q = m[1]
+        .replace(/\b(on\s+youtube|youtube\s+par|youtube\s+pe|pause|resume|play\/pause|video|song|songs|gaana|gaane|gana|music)\b/gi, ' ')
+        .replace(/(?:यूट्यूब\s*पर|यूट्यूब\s*पे|गाना|गाने|वीडियो)/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (q.length >= 2 && !/^(pause|resume|it|this|that|karo|do|de|ye|yeh|wo|woh)$/i.test(q)) {
+        return { kind: 'play', query: q, showVideo };
+      }
+    }
+  }
+  return null;
+}
+
+type QuickControlAction = 'volume_up' | 'volume_down' | 'volume_set' | 'mute' | 'play_pause' | 'brightness_up' | 'brightness_down' | 'brightness_set' | 'lock_screen';
+type PowerAction = 'shutdown' | 'restart' | 'sleep' | 'cancel_shutdown';
+
+function resolvePowerAction(prompt: string): { action: PowerAction; hasExtraTask: boolean } | null {
+  const raw = prompt.trim();
+  const p = raw.toLowerCase();
+  if (/\b(cancel|abort|stop|rok|roko|band\s*kar)\b.*\b(shut\s*down|shutdown|restart|reboot)\b|\b(shut\s*down|shutdown|restart|reboot)\b.*\b(cancel|abort|stop|rok|roko|mat\s*kar|mat\s*kr|nahi)\b/.test(p)) {
+    return { action: 'cancel_shutdown', hasExtraTask: false };
+  }
+  const hasExtraTask = /\b(search|research|find|batao|bata|check|summarize|write|explain|code|news)\b/.test(p) && /\b(or|and|aur|phir|fir|uske\s+baad)\b/.test(p);
+  if (/\b(shut\s*down|shutdown|shut\s+(?:kr|kar|karo|dde|de|it)|(?:laptop|pc|computer|system)\s+(?:ko\s+)?(?:band|off)\s+(?:kr|kar|karo|karna)|power\s*off)\b/.test(p)) {
+    return { action: 'shutdown', hasExtraTask };
+  }
+  if (/\b(restart|reboot)\b/.test(p)) {
+    return { action: 'restart', hasExtraTask };
+  }
+  if (/\b(sleep\s+(?:pc|computer|system|laptop)|hibernate)\b/.test(p)) {
+    return { action: 'sleep', hasExtraTask };
+  }
+  // Devanagari Hindi & Hinglish phrases for power actions
+  const hasDevanagariPower = /(?:लैपटॉप|पीसी|कंप्यूटर|सिस्टम)?\s*(?:शट\s*डाउन|बंद\s*कर|पॉवर\s*ऑफ)|रीस्टार्ट|रीबूट/.test(raw);
+  if (hasDevanagariPower) {
+    return { action: 'shutdown', hasExtraTask: false };
+  }
+  return null;
+}
+
+function resolveQuickControl(prompt: string): { action: QuickControlAction; value?: number } | null {
+  const raw = prompt.trim();
+  const p = raw.toLowerCase();
+  if (/वॉल्यूम\s*(?:बढ़ा|तेज|ज्यादा|ऊपर)|आवाज\s*(?:बढ़ा|तेज|ज्यादा)/.test(raw)) return { action: 'volume_up' };
+  if (/वॉल्यूम\s*(?:कम|धीमा|नीचे)|आवाज\s*(?:कम|धीमी|नीचे)/.test(raw)) return { action: 'volume_down' };
+  if (/म्यूट|आवाज\s*बंद/.test(raw)) return { action: 'mute' };
+  if (/ब्राइटनेस\s*(?:बढ़ा|तेज|ज्यादा|ऊपर)|रोशनी\s*(?:बढ़ा|तेज)/.test(raw)) return { action: 'brightness_up' };
+  if (/ब्राइटनेस\s*(?:कम|धीमी|नीचे)|रोशनी\s*(?:कम|धीमी)/.test(raw)) return { action: 'brightness_down' };
+  if (/स्क्रीन\s*लॉक|लॉक\s*स्क्रीन/.test(raw)) return { action: 'lock_screen' };
+  const volNum = p.match(/\b(?:volume|awaz|sound)\s*(?:ko\s*)?(?:set\s*(?:to)?|to|at|par|pe)?\s*(\d{1,3})\s*%?/);
+  if (volNum && !/\b(up|down|badha|kam|increase|decrease)\b/.test(p)) {
+    return { action: 'volume_set', value: Math.max(0, Math.min(100, Number(volNum[1]))) };
+  }
+  const brNum = p.match(/\b(?:brightness|bright|roshni)\s*(?:ko\s*)?(?:set\s*(?:to)?|to|at|par|pe)?\s*(\d{1,3})\s*%?/);
+  if (brNum && !/\b(up|down|badha|kam|increase|decrease)\b/.test(p)) {
+    return { action: 'brightness_set', value: Math.max(5, Math.min(100, Number(brNum[1]))) };
+  }
+  if (/\b(brightness\s*full|full\s*brightness|max\s*brightness)\b/.test(p)) return { action: 'brightness_set', value: 100 };
+  if (/\b(volume\s*full|full\s*volume|max\s*volume)\b/.test(p)) return { action: 'volume_set', value: 100 };
+  if (/\b(volume\s*(?:up|badha|badhao|badha\s*do|increase|tez|jyada|zyada)|awaz\s*(?:badha|badhao|tez|jyada)|louder|vol\s*\+)\b/.test(p)) return { action: 'volume_up' };
+  if (/\b(volume\s*(?:down|kam|kam\s*kar|kam\s*karo|decrease|low|slow|dhime)|awaz\s*(?:kam|slow|dhime)|quieter|vol\s*-)\b/.test(p)) return { action: 'volume_down' };
+  if (/\b(mute|unmute|awaz\s*band)\b/.test(p)) return { action: 'mute' };
+  if (/\b(play\s*\/?\s*pause|pause\s*(music|video|song)|resume\s*(music|video|song))\b/.test(p)) return { action: 'play_pause' };
+  if (/\b(brightness\s*(?:up|badha|badhao|badha\s*do|increase|jyada|zyada|high)|roshni\s*(?:badha|badhao|tez)|bright\s*\+)\b/.test(p)) return { action: 'brightness_up' };
+  if (/\b(brightness\s*(?:down|kam|kam\s*kar|kam\s*karo|decrease|low|dim)|roshni\s*(?:kam|dim)|bright\s*-)\b/.test(p)) return { action: 'brightness_down' };
+  if (/\b(lock\s*(?:pc|laptop|screen|computer)|screen\s*lock)\b/.test(p)) return { action: 'lock_screen' };
+  return null;
+}
+
+const DEVANAGARI_TARGET_ALIASES: Record<string, string> = {
+  'व्हाट्सएप': 'whatsapp',
+  'वॉट्सएप': 'whatsapp',
+  'व्हाट्सऐप': 'whatsapp',
+  'वाट्सएप': 'whatsapp',
+  'यूट्यूब': 'youtube',
+  'यू ट्यूब': 'youtube',
+  'यूट्यूब म्यूजिक': 'youtube music',
+  'गूगल': 'google',
+  'क्रोम': 'chrome',
+  'गूगल क्रोम': 'google chrome',
+  'एज': 'edge',
+  'वीएस कोड': 'vscode',
+  'वी एस कोड': 'vscode',
+  'नोटपैड': 'notepad',
+  'कैलकुलेटर': 'calculator',
+  'फाइल मैनेजर': 'file manager',
+  'एक्सप्लोरर': 'explorer',
+  'डाउनलोड': 'downloads',
+  'डाउनलोड्स': 'downloads',
+  'डॉक्यूमेंट्स': 'documents',
+  'डेस्कटॉप': 'desktop',
+  'सेटिंग्स': 'settings',
+  'सेटिंग': 'settings',
+  'टास्क मैनेजर': 'task manager',
+  'स्पॉटिफाई': 'spotify',
+  'जीमेल': 'gmail',
+  'इंस्टाग्राम': 'instagram',
+  'इंस्टा': 'instagram',
+  'फेसबुक': 'facebook',
+  'कैनवा': 'canva',
+  'चैटजीपीटी': 'chatgpt',
+  'नेटफ्लिक्स': 'netflix',
+  'अमेज़न': 'amazon',
+  'फ्लिपकार्ट': 'flipkart',
+  'पेंट': 'paint',
+  'कैमरा': 'camera',
+  'फोटो': 'photos',
+  'वर्ड': 'word',
+  'एक्सेल': 'excel',
+  'पावरपॉइंट': 'powerpoint',
+  'टर्मिनल': 'terminal',
+  'ज़ोमैटो': 'zomato',
+  'जोमैटो': 'zomato',
+  'स्विगी': 'swiggy',
+  'ब्लिंकिट': 'blinkit',
+};
+
+function resolveOpenTarget(prompt: string): { kind: 'url'; url: string; label: string } | { kind: 'app'; app: string; label: string } | null {
+  const raw = prompt.trim();
+  const lower = raw.toLowerCase();
+
+  // Explicit URL anywhere with open/launch/go to/kholo
+  const explicitUrl = raw.match(/https?:\/\/[^\s]+/i);
+  if (explicitUrl && /\b(open|launch|visit|go\s+to|kholo|khol|chalao)\b/i.test(raw)) {
+    return { kind: 'url', url: explicitUrl[0], label: explicitUrl[0] };
+  }
+
+  // YouTube search: "youtube par <q> search/play karo" or "open youtube and search <q>"
+  const ytSearch =
+    raw.match(/youtube\s+(?:par|pe|on)\s+(.+?)\s+(?:search|play|chalao|dikhao|dhundo)(?:\s+karo)?$/i) ||
+    raw.match(/(?:search|play)\s+(.+?)\s+(?:on|in)\s+youtube/i) ||
+    raw.match(/open\s+youtube\s+and\s+(?:search|play)\s+(.+)/i);
+  if (ytSearch && ytSearch[1]) {
+    const q = ytSearch[1].trim();
+    return { kind: 'url', url: `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, label: `YouTube search: ${q}` };
+  }
+
+  // Check English "open/launch/start <target>", Hinglish "<target> kholo/chalao/open karo",
+  // OR Devanagari Hindi ("ओपन व्हाट्सएप।", "व्हाट्सएप खोलो", "यूट्यूब ओपन करो")
+  const mEn = lower.match(/\b(?:open|launch|start|go\s+to|visit)\s+(?:the\s+)?(.+?)(?:\s+please|\s+for\s+me|\s+app|\s+website|\s+site)?[।.!?]*$/);
+  const mHi = lower.match(/^(.+?)\s+(?:kholo|khol\s*do|khol|open\s+karo|launch\s+karo|chalao|chala\s*do|start\s+karo)[।.!?]*$/);
+  const mDevOpen = raw.match(/^(?:ओपन|खोलो|खोल\s*दो|लॉन्च|स्टार्ट|चलाओ)\s+(.+?)(?:\s+ऐप|\s+एप|\s+वेबसाइट)?[।.!?]*$/u);
+  const mDevSuffix = raw.match(/^(.+?)\s+(?:खोलो|खोल\s*दो|खोल|ओपन\s*करो|ओपन\s*कर|लॉन्च\s*करो|स्टार्ट\s*करो)[।.!?]*$/u);
+
+  const rawTarget = (mEn?.[1] || mHi?.[1] || mDevOpen?.[1] || mDevSuffix?.[1] || '').replace(/[।.!?]+$/g, '').trim();
+  if (!rawTarget) return null;
+
+  const target = DEVANAGARI_TARGET_ALIASES[rawTarget] || rawTarget.toLowerCase();
+
+  if (KNOWN_APPS[target]) {
+    return { kind: 'app', app: KNOWN_APPS[target], label: target };
+  }
+  if (KNOWN_WEBSITES[target]) {
+    return { kind: 'url', url: KNOWN_WEBSITES[target], label: target };
+  }
+  // Domain like "github.com" or "vercel.app"
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(target) && /\.[a-z]{2,}$/i.test(target.split('/')[0])) {
+    return { kind: 'url', url: `https://${target}`, label: target };
+  }
+  // Any other short app name (e.g. "telegram", "discord", "zoom", "postman", "vlc") → safe Start Menu lookup
+  if (/^[a-z0-9 ]{2,28}$/i.test(target) && target.split(/\s+/).length <= 3 && !/\b(file|chat|pdf|code|account|door|question|answer|conversation)\b/i.test(target)) {
+    return { kind: 'app', app: target, label: target };
+  }
+  return null;
+}
+
+/** Fast deterministic field classifier that picks the exact right specialist employee. */
+export function hireSpecialistForPrompt(prompt: string, forcedAgentId?: string, userId?: string): HiredDecision {
+  if (forcedAgentId && SPECIALIST_AGENTS.some((a) => a.id === forcedAgentId)) {
+    const a = SPECIALIST_AGENTS.find((x) => x.id === forcedAgentId)!;
+    return { primaryAgentId: a.id, secondaryAgents: [a.id], reason: `Directly assigned to ${a.name}` };
+  }
+
+  const p = prompt.toLowerCase().trim();
+
+  // 1. Power control (cancel/direct shutdown/restart/sleep), WhatsApp Message, Music Play/Stop, Open Website / Open App / Quick Controls / System Telemetry
+  const powerReq = resolvePowerAction(prompt);
+  if (powerReq && !powerReq.hasExtraTask) {
+    return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: `Detected system power command (${powerReq.action})` };
+  }
+  if (
+    /\b(screen\s*share|share\s*(?:my\s*)?screen|screen\s*watch)\b/i.test(prompt) ||
+    /स्क्रीन\s*(?:शेयर|वॉच)/.test(prompt)
+  ) {
+    return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: 'Detected screen share/watch command' };
+  }
+  if (
+    /\b(pdf\s*doc|project\s*doc(?:umentation)?|documentation\s*(?:in\s*)?pdf|pdf\s*(?:banao|bana|create|generate))\b/i.test(p) ||
+    /(?:पीडीएफ|डॉक्यूमेंटेशन).*(?:बना|तैयार|पीडीएफ)/.test(prompt)
+  ) {
+    return { primaryAgentId: 'docs', secondaryAgents: ['docs'], reason: 'Detected PDF project documentation request' };
+  }
+  if (parseOrderCommand(prompt, userId) || parseWhatsAppCommand(prompt) || resolveMediaRequest(prompt) || resolveQuickControl(prompt) || resolveOpenTarget(prompt)) {
+    return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: 'Detected order/WhatsApp/media/app/website command' };
+  }
+  if (/\b(cpu|ram|disk|battery|network|system\s*status|system\s*health|uptime|dev\s*server|volume|brightness|mute|lock\s+pc|screenshot|screen\s+dekho)\b/.test(p)) {
+    return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: 'Detected laptop/system control task' };
+  }
+
+  // 2. Research / Live Web / Google Search
+  if (/\b(search|google|research|latest|news|current|today.?s|compare|price\s+of|find\s+online|web|trend|market|2025|2026|update\s+about|syllabus\s+of|official\s+link)\b/.test(p) || /सर्च|खोज|रिसर्च|ताज़ा|न्यूज़|लेटेस्ट/.test(prompt)) {
+    return { primaryAgentId: 'research', secondaryAgents: ['research'], reason: 'Detected live web/research task' };
+  }
+
+  // 3. Data Analysis
+  if (/\b(csv|dataset|excel|xlsx|analyze\s+data|data\s+analyst|statistics|correlation|mean|median|histogram|chart|graph|metrics|revenue\s+trend)\b/.test(p) || /डेटा|एनालिसिस|चार्ट/.test(prompt)) {
+    return { primaryAgentId: 'data', secondaryAgents: ['data'], reason: 'Detected data analysis task' };
+  }
+
+  // 4. Coding & Engineering
+  if (/\b(code|bug|error|debug|typescript|javascript|python|react|node|express|api|sql|database|function|class|stack\s*trace|compile|refactor|git|build|test|html|css|fastapi|django|next\.?js|tailwind)\b/.test(p) || /कोड|एरर|बग|प्रोग्राम/.test(prompt)) {
+    return { primaryAgentId: 'coding', secondaryAgents: ['coding'], reason: 'Detected coding/engineering task' };
+  }
+
+  // 5. Documentation / Writing / Resume / Reports
+  if (/\b(documentation|docs|readme|pdf|resume|cv|report|proposal|sop|email\s+draft|write\s+an?\s+email|letter|summary\s+report|doc\s+banao|report\s+banao)\b/.test(p) || /डॉक्यूमेंट|रिपोर्ट|रिज्यूमे|ईमेल/.test(prompt)) {
+    return { primaryAgentId: 'docs', secondaryAgents: ['docs'], reason: 'Detected documentation/writing task' };
+  }
+
+  // 6. Education / Study / Tutoring
+  if (/\b(explain|teach|tutor|learn|study|exam|mcq|quiz|notes|tutorial|concept|chapter|formula|interview\s+prep|samjhao|samjha|padhai|sikhna)\b/.test(p) || /समझाओ|समझाइए|पढ़ाई|सीखना|नोट्स|क्विज़/.test(prompt)) {
+    return { primaryAgentId: 'education', secondaryAgents: ['education'], reason: 'Detected education/learning task' };
+  }
+
+  // 7. Projects / Roadmap / Planning
+  if (/\b(project|roadmap|architecture|mvp|milestone|sprint|plan\s+a|startup\s+idea|feature\s+plan|how\s+to\s+build)\b/.test(p) || /प्रोजेक्ट|प्लान|रोडमैप/.test(prompt)) {
+    return { primaryAgentId: 'projects', secondaryAgents: ['projects'], reason: 'Detected project planning task' };
+  }
+
+  // 8. Files / Uploads
+  if (/\b(file|folder|upload|uploaded|attached|document\s+library|find\s+file|organize\s+files)\b/.test(p) || /फ़ाइल|फाइल|फोल्डर/.test(prompt)) {
+    return { primaryAgentId: 'files', secondaryAgents: ['files'], reason: 'Detected file management task' };
+  }
+
+  // 9. Personal Assistant / Tasks / Reminders
+  if (/\b(task|remind|reminder|todo|to-do|meeting|schedule|habit|agenda|pending\s+task)\b/.test(p) || /टास्क|रिमाइंडर|मीटिंग/.test(prompt)) {
+    return { primaryAgentId: 'personal', secondaryAgents: ['personal'], reason: 'Detected personal task/schedule request' };
+  }
+
+  // Default: Friendly Human-like Companion for casual/normal chat!
+  return { primaryAgentId: 'companion', secondaryAgents: ['companion'], reason: 'Casual/general conversation → Friendly Companion' };
+}
+
+export function getAgentRosterWithStatus(userId: string) {
+  const db = getDb();
+  const counts = db.prepare(`
+    SELECT l.agent_id, COUNT(*) AS total_runs, MAX(l.created_at) AS last_run_at,
+           (SELECT l2.status FROM jarvis_agent_logs l2 JOIN jarvis_agent_runs r2 ON r2.id = l2.run_id WHERE r2.user_id = ? AND l2.agent_id = l.agent_id ORDER BY l2.created_at DESC LIMIT 1) AS last_status
+    FROM jarvis_agent_logs l
+    JOIN jarvis_agent_runs r ON r.id = l.run_id
+    WHERE r.user_id = ?
+    GROUP BY l.agent_id
+  `).all(userId, userId) as any[];
+  const byId = new Map(counts.map((c) => [c.agent_id, c]));
+
+  return SPECIALIST_AGENTS.map((a) => {
+    const stat = byId.get(a.id);
+    return {
+      ...a,
+      totalRuns: stat?.total_runs || 0,
+      lastRunAt: stat?.last_run_at || null,
+      status: stat?.last_status === 'running' ? 'running' : 'ready',
+      elevenlabsReady: a.id === 'voice' ? isElevenLabsConfigured() : undefined,
+      visionReady: a.id === 'desktop' ? isVisionConfigured().configured : undefined,
+    };
+  });
+}
+
+function logStep(runId: string, agentId: string, status: string, summary: string, output = '', latencyMs = 0) {
+  const name = SPECIALIST_AGENTS.find((a) => a.id === agentId)?.name || agentId;
+  getDb().prepare(`
+    INSERT INTO jarvis_agent_logs (id, run_id, agent_id, agent_name, status, summary, output, latency_ms)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(newId('jlg'), runId, agentId, name, status, summary.slice(0, 300), output.slice(0, 4000), latencyMs);
+}
+
+export interface OrchestrateOptions {
+  prompt: string;
+  confirmed?: boolean;
+  providerId?: string;
+  modelName?: string;
+  language?: string;
+  responseStyle?: 'concise' | 'balanced' | 'detailed';
+  agentId?: string;
+  onEvent?: (event: string, data: unknown) => void;
+}
+
+export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOptions) {
+  const db = getDb();
+  const runId = newId('jrn');
+  const decision = hireSpecialistForPrompt(opts.prompt, opts.agentId, userId);
+  const hired = SPECIALIST_AGENTS.find((a) => a.id === decision.primaryAgentId) || SPECIALIST_AGENTS[0];
+  const safety = assessSafety(opts.prompt);
+
+  if (safety.blocked) {
+    db.prepare(`
+      INSERT INTO jarvis_agent_runs (id, user_id, prompt, status, selected_agents_json, confirmation_type, result, ended_at)
+      VALUES (?, ?, ?, 'blocked', ?, ?, ?, datetime('now'))
+    `).run(runId, userId, opts.prompt, JSON.stringify(['security']), safety.kind, safety.reason);
+    logStep(runId, 'security', 'blocked', safety.reason, 'Refused by security policy.');
+    writeAudit('jarvis.orchestrate.blocked', { userId, resource: runId, details: { kind: safety.kind } });
+    return getJarvisRun(userId, runId);
+  }
+
+  const waPreParsed = parseWhatsAppCommand(opts.prompt);
+  const powerReq = resolvePowerAction(opts.prompt);
+  const userPerms = getUserDesktopPermissions(userId);
+  const allowDirectWhatsApp = Boolean(waPreParsed && userPerms.openApps && userPerms.autoSendWhatsApp);
+
+  if (safety.requiresConfirmation && !opts.confirmed && !allowDirectWhatsApp) {
+    const waParsed = parseWhatsAppCommand(opts.prompt);
+    const reasonText = waParsed
+      ? `Ready to open WhatsApp Desktop, search "${waParsed.recipient}", type & send: "${waParsed.message}"`
+      : powerReq && powerReq.action !== 'cancel_shutdown'
+        ? powerReq.hasExtraTask
+          ? `Pehle aapka task complete karunga, phir real Windows **${powerReq.action}** (30s grace timer) trigger karunga.`
+          : `Ready to trigger real Windows **${powerReq.action}** (15s grace timer — cancelable via "cancel shutdown").`
+        : safety.reason;
+    db.prepare(`
+      INSERT INTO jarvis_agent_runs (id, user_id, prompt, status, selected_agents_json, confirmation_type, confirmation_payload_json, result)
+      VALUES (?, ?, ?, 'awaiting_confirmation', ?, ?, ?, ?)
+    `).run(
+      runId, userId, opts.prompt, JSON.stringify([hired.id, 'security']), safety.kind,
+      JSON.stringify({ prompt: opts.prompt, reason: reasonText, whatsapp: waParsed || undefined, powerAction: powerReq || undefined }),
+      waParsed
+        ? `**WhatsApp Message Ready:**\n- **To:** ${waParsed.recipient}\n- **Message:** "${waParsed.message}"\n\nClick **Approve** — main WhatsApp Desktop open karke **${waParsed.recipient}** ko ye message type & send kar dunga!`
+        : powerReq && powerReq.action !== 'cancel_shutdown'
+          ? `**System Power Action:** \`${powerReq.action}\`\n\n${reasonText}\n\nClick **Approve** to execute (cancel karne ke liye kabhi bhi **"cancel shutdown"** bol sakte ho).`
+          : `${safety.reason}\n\nPlease review and explicitly confirm if you want **${hired.name}** to proceed.`
+    );
+    logStep(runId, 'security', 'awaiting_confirmation', reasonText, `Gate: ${safety.kind}`);
+    writeAudit('jarvis.orchestrate.gate', { userId, resource: runId, details: { kind: safety.kind, whatsappRecipient: waParsed?.recipient, powerAction: powerReq?.action } });
+    return getJarvisRun(userId, runId);
+  }
+
+  db.prepare(`
+    INSERT INTO jarvis_agent_runs (id, user_id, prompt, status, selected_agents_json)
+    VALUES (?, ?, ?, 'running', ?)
+  `).run(runId, userId, opts.prompt, JSON.stringify([hired.id]));
+
+  const controller = registerRun(runId, userId, 'orchestrate', opts.prompt.slice(0, 80));
+  const gathered: string[] = [];
+  const newlySavedMemories = autoSaveMemoriesFromPrompt(userId, opts.prompt);
+  if (newlySavedMemories.length > 0) {
+    logStep(runId, 'core', 'completed', `Saved ${newlySavedMemories.length} new memory fact(s)`, newlySavedMemories.map((m) => m.content).join('; '));
+  }
+
+  try {
+    // Only invoke tools needed for the hired specialist (keeps casual/coding/education replies BLAZING fast!)
+    if (hired.id === 'desktop') {
+      const t0 = Date.now();
+      const lower = opts.prompt.toLowerCase();
+      const waCmd = parseWhatsAppCommand(opts.prompt);
+      const orderIntent = parseOrderCommand(opts.prompt, userId);
+      const musicReq = resolveMediaRequest(opts.prompt);
+      const quickAction = resolveQuickControl(opts.prompt);
+      const openTarget = resolveOpenTarget(opts.prompt);
+
+      if (orderIntent) {
+        if (orderIntent.isCheckoutConfirm && !opts.confirmed) {
+          const meta = getOrderPlatformMeta(orderIntent.platform);
+          const payText = orderIntent.paymentMethod === 'cod' ? 'COD (Cash on Delivery)' : orderIntent.paymentMethod === 'online' ? 'Online (UPI/Card)' : 'your chosen payment method (COD / Online)';
+          const reason = `Ready to open ${meta.label} checkout (${payText}) for "${orderIntent.items || 'your cart'}". Confirm to proceed.`;
+          db.prepare("UPDATE jarvis_agent_runs SET status = 'awaiting_confirmation', confirmation_type = 'payment', confirmation_payload_json = ?, result = ? WHERE id = ?")
+            .run(JSON.stringify({ prompt: opts.prompt, reason }), `${reason}\n\nClick **Approve** to open **${meta.label} Checkout** (${payText}).`, runId);
+          return getJarvisRun(userId, runId);
+        }
+        const orderRes = await runOrderAssistant(userId, orderIntent);
+        await callDesktopAgent(userId, '/browser/open', { method: 'POST', permissionKey: 'openUrls', body: { url: orderRes.url } });
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(orderRes.reply, JSON.stringify({ client_action: { type: 'open_tab', url: orderRes.url, label: orderRes.label } }), runId);
+        logStep(runId, 'desktop', 'completed', `Order assistant: ${orderRes.label}`, orderRes.url, Date.now() - t0);
+        writeAudit('jarvis.order.assistant', { userId, resource: orderIntent.platform, details: { items: orderIntent.items } });
+        return getJarvisRun(userId, runId);
+      }
+
+      if (/\b(screen\s*share|share\s*(?:my\s*)?screen|screen\s*watch)\b/i.test(opts.prompt) || /स्क्रीन\s*(?:शेयर|वॉच)/.test(opts.prompt)) {
+        const stop = /\b(stop|off|band|close)\b/i.test(opts.prompt) || /बंद|रोक/.test(opts.prompt);
+        const autoReturn = /\b(back|return|tab|focus|jarvis\s*par|nazar|activity|control)\b/i.test(opts.prompt) || /वापस|टैब|नजर|एक्टिविटी/.test(opts.prompt);
+        const reply = stop
+          ? 'Done! Screen share, Auto-Watch aur Auto-Return band kar diya hai.'
+          : autoReturn
+            ? 'Done! **Live Screen Share + Activity Watch + Auto-Return to JARVIS** chalu kar diya hai — agar koi naya tab ya app khulega to main turant activity note karke wapas JARVIS screen par le aaunga!'
+            : 'Done! **Live Screen Share & Auto-Watch** chalu kar diya hai — ab aap koi bhi tab ya page switch karoge tab bhi screen share active rahegi!';
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: stop ? 'stop_screen_share' : 'start_screen_share', autoReturn } }), runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      if (waCmd && (opts.confirmed || allowDirectWhatsApp)) {
+        const liveRes = await sendDirectWhatsAppViaBaileys(userId, waCmd.recipient, waCmd.message).catch(() => ({ sent: false, matchedName: undefined }));
+        if (liveRes.sent) {
+          const targetLabel = liveRes.matchedName || waCmd.recipient;
+          logStep(runId, 'desktop', 'completed', `Sent live WhatsApp to ${targetLabel}`, waCmd.message, Date.now() - t0);
+          const reply = `Done! Connected WhatsApp se seedha **${targetLabel}** ko message bhej diya: **"${waCmd.message}"** ✅`;
+          db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+          return getJarvisRun(userId, runId);
+        }
+        const r = await callDesktopAgent(userId, '/whatsapp/send', {
+          method: 'POST',
+          permissionKey: 'openApps',
+          body: { recipient: waCmd.recipient, message: waCmd.message, confirmed: true, autoSend: true },
+          timeoutMs: 45000,
+        });
+        logStep(runId, 'desktop', r.ok ? 'completed' : 'failed', r.ok ? `Sent WhatsApp to ${waCmd.recipient}` : (r.error || 'Failed'), waCmd.message, Date.now() - t0);
+        const cleanErr = /window not found or minimized to tray/i.test(r.error || '')
+          ? `WhatsApp Desktop abhi screen par open nahi hai (tray/background mein band hai) aur **${waCmd.recipient}** abhi synced contacts mein nahi mila. Ek baar **WhatsApp Desktop** open karein, ya **JARVIS -> WhatsApp** tab mein **Disconnect -> Connect** karke saare contacts sync kar lein (ya seedha mobile number dekar bhejein).`
+          : (r.error || 'Unknown error');
+        const reply = r.ok
+          ? `Done! WhatsApp Desktop open karke **${waCmd.recipient}** ko message type & send kar diya: **"${waCmd.message}"** ✅`
+          : `WhatsApp message send nahi ho paya: ${cleanErr}`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        writeAudit('jarvis.whatsapp.sent', { userId, resource: waCmd.recipient, details: { ok: r.ok, mode: (r.data as any)?.mode } });
+        return getJarvisRun(userId, runId);
+      }
+
+      if (musicReq?.kind === 'stop') {
+        const reply = 'Done! Background music player band kar diya hai.';
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: 'stop_youtube' } }), runId);
+        logStep(runId, 'desktop', 'completed', 'Stopped background music', '', Date.now() - t0);
+        return getJarvisRun(userId, runId);
+      }
+
+      if (musicReq?.kind === 'play') {
+        const video = await searchTopYouTubeVideo(musicReq.query);
+        if (video) {
+          const clientAction = {
+            type: 'play_youtube',
+            videoId: video.videoId,
+            title: video.title,
+            channel: video.channel,
+            url: video.url,
+            embedUrl: video.embedUrl,
+            showVideo: musicReq.showVideo,
+          };
+          const reply = musicReq.showVideo
+            ? `Playing **${video.title}** (${video.channel}) right here on the mini screen — aap dekh sakte ho!\n\n[Open on YouTube →](${video.url})`
+            : `Playing **${video.title}** (${video.channel}) right here in the background — aap aaram se apna dashboard use karte raho!\n\n[Open on YouTube →](${video.url})`;
+          db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+            .run(reply, JSON.stringify({ client_action: clientAction }), runId);
+          logStep(runId, 'desktop', 'completed', `Auto-playing: ${video.title}`, video.url, Date.now() - t0);
+          writeAudit('jarvis.media.play_youtube', { userId, resource: video.videoId, details: { query: musicReq.query, title: video.title } });
+          return getJarvisRun(userId, runId);
+        }
+        const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(musicReq.query)}`;
+        await callDesktopAgent(userId, '/browser/open', { method: 'POST', permissionKey: 'openUrls', body: { url: searchUrl } });
+        const reply = `YouTube par **${musicReq.query}** search kar diya hai (new tab me khul gaya): [Open results →](${searchUrl})`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: 'open_tab', url: searchUrl, label: musicReq.query } }), runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      // Direct cancel shutdown/restart (always safe) OR direct confirmed power command
+      if (powerReq?.action === 'cancel_shutdown') {
+        const r = await callDesktopAgent(userId, '/system/power', {
+          method: 'POST',
+          permissionKey: 'openApps',
+          body: { action: 'cancel_shutdown', confirmed: true },
+          timeoutMs: 10000,
+        });
+        logStep(runId, 'desktop', r.ok ? 'completed' : 'failed', r.ok ? 'Cancelled pending shutdown/restart' : (r.error || 'Failed'), '', Date.now() - t0);
+        const reply = r.ok
+          ? 'Done! Pending **shutdown/restart cancel** kar diya hai. ✅'
+          : `Cancel nahi ho paya: ${r.error}`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      if (powerReq && !powerReq.hasExtraTask && opts.confirmed) {
+        const delaySeconds = 15;
+        const r = await callDesktopAgent(userId, '/system/power', {
+          method: 'POST',
+          permissionKey: 'openApps',
+          body: { action: powerReq.action, confirmed: true, delaySeconds },
+          timeoutMs: 10000,
+        });
+        logStep(runId, 'desktop', r.ok ? 'completed' : 'failed', r.ok ? `Executed ${powerReq.action}` : (r.error || 'Failed'), '', Date.now() - t0);
+        const reply = r.ok
+          ? powerReq.action === 'sleep'
+            ? 'Done! Laptop **sleep mode** me ja raha hai. Good night! 🌙'
+            : `Done! Real Windows **${powerReq.action}** schedule kar diya hai (**${delaySeconds} seconds** me band hoga).\n\nCancel karna ho to turant bolo: **"cancel shutdown"**`
+          : `**${powerReq.action}** execute nahi ho paya: ${r.error}`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        writeAudit('jarvis.desktop.power', { userId, resource: powerReq.action, details: { ok: r.ok, delaySeconds } });
+        return getJarvisRun(userId, runId);
+      }
+
+      if (quickAction) {
+        const r = await callDesktopAgent(userId, '/system/control', {
+          method: 'POST',
+          permissionKey: 'openApps',
+          body: { action: quickAction.action, value: quickAction.value },
+          timeoutMs: 12000,
+        });
+        const label = (r.data as any)?.message || quickAction.action.replace('_', ' ');
+        logStep(runId, 'desktop', r.ok ? 'completed' : 'needs_permission', r.ok ? `Executed ${label}` : (r.error || 'Failed'), '', Date.now() - t0);
+        const reply = r.ok
+          ? `Done! **${label}** ✅`
+          : `Control nahi chal paya: ${r.error}`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      if (openTarget?.kind === 'url') {
+        // Trigger real OS default browser launch AND return client_action so active browser opens a new tab immediately!
+        const r = await callDesktopAgent(userId, '/browser/open', { method: 'POST', permissionKey: 'openUrls', body: { url: openTarget.url } });
+        const clientAction = { type: 'open_tab', url: openTarget.url, label: openTarget.label };
+        logStep(runId, 'desktop', r.ok ? 'completed' : 'completed', `Opening ${openTarget.label} in a new tab`, openTarget.url, Date.now() - t0);
+        const reply = `Done! **${openTarget.label}** ko naye tab me open kar diya hai: **[Open ${openTarget.label} →](${openTarget.url})**`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: clientAction }), runId);
+        writeAudit('jarvis.desktop.open_url', { userId, resource: openTarget.url, details: { ok: r.ok, via: 'new_tab+desktop' } });
+        return getJarvisRun(userId, runId);
+      }
+
+      if (openTarget?.kind === 'app') {
+        const r = await callDesktopAgent(userId, '/apps/open', { method: 'POST', permissionKey: 'openApps', body: { app: openTarget.app } });
+        logStep(runId, 'desktop', r.ok ? 'completed' : 'needs_permission', r.ok ? `Launched ${openTarget.label}` : (r.error || 'Permission required'), openTarget.app, Date.now() - t0);
+        if (r.ok) {
+          const reply = `Done! Maine **${openTarget.label}** launch kar diya hai.`;
+          db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+          writeAudit('jarvis.desktop.open_app', { userId, resource: openTarget.app, details: { ok: true, via: 'orchestrator' } });
+          return getJarvisRun(userId, runId);
+        }
+        // Mobile / Cloud fallback deep links when Desktop Agent is not running on this device
+        const MOBILE_LINKS: Record<string, string> = {
+          whatsapp: 'https://wa.me/',
+          spotify: 'https://open.spotify.com/',
+          youtube: 'https://www.youtube.com/',
+          instagram: 'https://www.instagram.com/',
+          gmail: 'https://mail.google.com/',
+          maps: 'https://maps.google.com/',
+        };
+        const mobileUrl = MOBILE_LINKS[openTarget.app.toLowerCase()];
+        if (mobileUrl) {
+          const reply = `Opening **${openTarget.label}** for you: **[Open ${openTarget.label} →](${mobileUrl})**`;
+          db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+            .run(reply, JSON.stringify({ client_action: { type: 'open_tab', url: mobileUrl, label: openTarget.label } }), runId);
+          return getJarvisRun(userId, runId);
+        }
+        const reply = `**${openTarget.label}** launch karne ke liye **Security** tab me **"Open Allowlisted Applications"** aur \`desktop-agent/permissions.json\` me \`"openApps": true\` enable kar dein.\n\n> Reason: ${r.error}`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      if (/\b(cpu|ram|disk|battery|network|system\s*status|system\s*health|uptime)\b/.test(lower)) {
+        const metrics = await collectSystemMetrics(userId);
+        const summary = `Source: ${metrics.source} | CPU: ${metrics.cpu.usagePct}% | RAM: ${metrics.memory.usagePct}% | Disk: ${metrics.disk.usagePct}% (${metrics.disk.drive}) | Battery: ${metrics.battery.available ? `${metrics.battery.percent}%${metrics.battery.charging ? ' charging' : ''}` : 'N/A'}`;
+        gathered.push(`[Live System Metrics]\n${summary}`);
+        logStep(runId, 'desktop', 'completed', 'Read live system telemetry', summary, Date.now() - t0);
+      } else {
+        const st = await getDesktopAgentStatus(userId);
+        logStep(runId, 'desktop', st.connected ? 'completed' : 'idle', st.connected ? 'Desktop agent connected.' : 'Desktop agent offline.', '', Date.now() - t0);
+        gathered.push(`[Desktop Agent]\n${st.connected ? 'Connected.' : st.statusMessage}`);
+      }
+    } else if (hired.id === 'research') {
+      const t0 = Date.now();
+      const hits = await searchWeb(opts.prompt, 5);
+      const summary = hits.length
+        ? hits.map((h, i) => `[${i + 1}] ${h.title} (${h.url}) — ${h.snippet}`).join('\n')
+        : 'Live search timed out or returned no hits; answer clearly from general knowledge and note if current live info is unavailable.';
+      gathered.push(`[Live Web Research]\n${summary}`);
+      logStep(runId, 'research', 'completed', `Found ${hits.length} live citation(s)`, summary, Date.now() - t0);
+    } else if (hired.id === 'files' || hired.id === 'docs') {
+      const t0 = Date.now();
+      const wantsPdf =
+        hired.id === 'docs' &&
+        (/\b(pdf|documentation|doc\s*banao|project\s*doc)\b/i.test(opts.prompt) || /पीडीएफ|डॉक्यूमेंटेशन/.test(opts.prompt));
+      if (wantsPdf) {
+        try {
+          const pdf = await generateProjectDocumentationPdf(userId, opts.prompt);
+          const reply = `**Project Documentation PDF Ready!** ✅\n\n- **Title:** ${pdf.title}\n- **Download:** **[Download ${pdf.fileName} →](${pdf.downloadUrl})**\n\n---\n${pdf.markdown.slice(0, 1200)}...`;
+          logStep(runId, 'docs', 'completed', `Generated PDF: ${pdf.fileName}`, pdf.downloadUrl, Date.now() - t0);
+          db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+          return getJarvisRun(userId, runId);
+        } catch (pdfErr: any) {
+          logStep(runId, 'docs', 'failed', pdfErr?.message || 'PDF generation failed', '', Date.now() - t0);
+        }
+      }
+      const rows = db.prepare('SELECT original_name, size_bytes, analysis_json FROM attachments WHERE user_id = ? ORDER BY created_at DESC LIMIT 5').all(userId) as any[];
+      if (rows.length > 0) {
+        const text = rows.map((r) => `- ${r.original_name} (${(r.size_bytes / 1024).toFixed(1)} KB)`).join('\n');
+        gathered.push(`[User Document Library]\n${text}`);
+      }
+      logStep(runId, hired.id, 'completed', `Hired ${hired.name} (${rows.length} file(s) visible)`, '', Date.now() - t0);
+    } else if (hired.id === 'data') {
+      const t0 = Date.now();
+      const rows = db.prepare("SELECT original_name, analysis_json FROM attachments WHERE user_id = ? AND (LOWER(original_name) LIKE '%.csv' OR LOWER(original_name) LIKE '%.json') ORDER BY created_at DESC LIMIT 3").all(userId) as any[];
+      const text = rows.length
+        ? rows.map((r) => `[Dataset: ${r.original_name}]\n${String(r.analysis_json || '{}').slice(0, 1200)}`).join('\n\n')
+        : 'No CSV/JSON dataset uploaded yet.';
+      gathered.push(`[Dataset Statistics]\n${text}`);
+      logStep(runId, 'data', 'completed', `Inspected ${rows.length} dataset(s)`, text, Date.now() - t0);
+    } else if (hired.id === 'personal') {
+      const t0 = Date.now();
+      const tasks = db.prepare("SELECT title, category, priority, due_at FROM personal_tasks WHERE user_id = ? AND status != 'done' ORDER BY due_at ASC, created_at DESC LIMIT 8").all(userId) as any[];
+      const text = tasks.length
+        ? tasks.map((t) => `- [${t.priority.toUpperCase()} ${t.category}] ${t.title}${t.due_at ? ` (due: ${t.due_at})` : ''}`).join('\n')
+        : 'No pending personal tasks right now.';
+      gathered.push(`[Personal Tasks]\n${text}`);
+      logStep(runId, 'personal', 'completed', `Loaded ${tasks.length} task(s)`, text, Date.now() - t0);
+    }
+
+    if (controller.signal.aborted) throw new Error('Stopped by user');
+
+    // Build natural multi-turn history so conversation feels human & continuous!
+    const profile = db.prepare('SELECT preferred_language, bio, custom_instructions, memory_consent FROM user_profiles WHERE user_id = ?').get(userId) as any;
+    const jSettings = db.prepare('SELECT response_style, language FROM jarvis_settings WHERE user_id = ?').get(userId) as any;
+    const style = opts.responseStyle || jSettings?.response_style || 'balanced';
+    const lang = opts.language || jSettings?.language || profile?.preferred_language || 'en';
+
+    const recentRuns = db.prepare(`
+      SELECT prompt, result FROM jarvis_agent_runs
+      WHERE user_id = ? AND id != ? AND status = 'completed' AND result != ''
+      ORDER BY started_at DESC LIMIT 6
+    `).all(userId, runId) as Array<{ prompt: string; result: string }>;
+    recentRuns.reverse();
+
+    let systemPrompt = `${hired.directive}\n`;
+    systemPrompt += `Hired role: ${hired.name} (${hired.role}) — Reason: ${decision.reason}.\n`;
+    systemPrompt += `Style: ${style === 'concise' ? 'Short & natural (2-4 crisp sentences).' : style === 'detailed' ? 'Detailed and thorough.' : 'Balanced, clear, and human-friendly.'}\n`;
+    systemPrompt += `Language: Match the user's message naturally (default preference: ${lang === 'hi' ? 'Hindi' : lang === 'hinglish' ? 'Hinglish' : 'English'}).\n`;
+    systemPrompt += `Honesty rule: NEVER claim you shut down/restarted/slept the laptop, locked the screen, changed volume/brightness, opened an app, or sent a message unless a verified tool result explicitly confirms it. The JARVIS backend executes approved system actions separately.\n`;
+    if (profile?.bio) systemPrompt += `User bio: ${profile.bio}\n`;
+    if (profile?.custom_instructions) systemPrompt += `User instructions: ${profile.custom_instructions}\n`;
+    if (profile?.memory_consent !== 0) {
+      const mems = db.prepare('SELECT content, category FROM user_memory WHERE user_id = ? ORDER BY created_at DESC LIMIT 25').all(userId) as Array<{ content: string; category: string }>;
+      if (mems.length) {
+        systemPrompt += `Persistent User Memory (ALWAYS remember & use these facts accurately — never contradict or forget them):\n${mems.map((m) => `- [${m.category}] ${m.content}`).join('\n')}\n`;
+      }
+    }
+    if (newlySavedMemories.length) {
+      systemPrompt += `Just saved to permanent memory from this message: ${newlySavedMemories.map((m) => m.content).join('; ')} (briefly acknowledge naturally that you will remember this).\n`;
+    }
+    if (gathered.length) systemPrompt += `\nVerified Live Context:\n${gathered.join('\n\n')}\n`;
+
+    const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
+    for (const prev of recentRuns) {
+      // Never feed old tool-execution "Done!" replies into non-desktop agents so LLM cannot mimic/hallucinate them
+      if (hired.id !== 'desktop' && /^Done!\s+(Connected WhatsApp|WhatsApp Desktop)/i.test(prev.result)) continue;
+      messages.push({ role: 'user', content: prev.prompt.slice(0, 400) });
+      messages.push({ role: 'assistant', content: prev.result.slice(0, 500) });
+    }
+    messages.push({ role: 'user', content: opts.prompt });
+
+    const tCore = Date.now();
+    let finalContent = '';
+    try {
+      const aiRes = await generateWithFallback(
+        userId,
+        messages,
+        opts.providerId,
+        opts.modelName,
+        { signal: controller.signal, onToken: (tok) => opts.onEvent?.('token', { token: tok }) }
+      );
+      finalContent = aiRes.content;
+      logStep(runId, hired.id, 'completed', `${hired.name} replied via ${aiRes.modelName}`, finalContent.slice(0, 600), Date.now() - tCore);
+    } catch (aiErr: any) {
+      if (controller.signal.aborted) throw aiErr;
+      const toolSummary = gathered.length ? `\n\n### Live Data Collected\n${gathered.join('\n\n')}` : '';
+      finalContent = `Abhi AI provider se response nahi mila (${aiErr?.message || 'error'}).${toolSummary}`;
+      logStep(runId, hired.id, 'failed', aiErr?.message || 'Provider failed', '', Date.now() - tCore);
+    }
+
+    // If the user explicitly confirmed a compound request (e.g. "search X and shutdown laptop"),
+    // run the REAL Windows power action AFTER collecting/generating the task response!
+    if (powerReq && powerReq.hasExtraTask && powerReq.action !== 'cancel_shutdown' && opts.confirmed) {
+      const tPow = Date.now();
+      const delaySeconds = 30;
+      const pRes = await callDesktopAgent(userId, '/system/power', {
+        method: 'POST',
+        permissionKey: 'openApps',
+        body: { action: powerReq.action, confirmed: true, delaySeconds },
+        timeoutMs: 10000,
+      });
+      logStep(runId, 'desktop', pRes.ok ? 'completed' : 'failed', pRes.ok ? `Scheduled ${powerReq.action} (${delaySeconds}s)` : (pRes.error || 'Failed'), '', Date.now() - tPow);
+      writeAudit('jarvis.desktop.power', { userId, resource: powerReq.action, details: { ok: pRes.ok, delaySeconds, compound: true } });
+      finalContent += pRes.ok
+        ? `\n\n---\n✅ **System Power Executed:** Windows **${powerReq.action}** **${delaySeconds} seconds** me hoga (cancel karne ke liye bolo: **"cancel shutdown"**).`
+        : `\n\n---\n⚠️ **System Power Failed:** ${pRes.error}`;
+    }
+
+    db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?")
+      .run(finalContent, runId);
+    writeAudit('jarvis.orchestrate.completed', { userId, resource: runId, details: { hiredAgent: hired.id, reason: decision.reason } });
+  } catch (err: any) {
+    const aborted = controller.signal.aborted || /stopped by user|abort/i.test(String(err?.message || ''));
+    db.prepare("UPDATE jarvis_agent_runs SET status = ?, result = ?, ended_at = datetime('now') WHERE id = ?")
+      .run(aborted ? 'stopped' : 'failed', aborted ? 'Execution stopped by user.' : (err?.message || 'Execution failed'), runId);
+    logStep(runId, hired.id, aborted ? 'stopped' : 'failed', aborted ? 'Stopped by user.' : (err?.message || 'Failed'));
+  } finally {
+    unregisterRun(runId);
+  }
+
+  return getJarvisRun(userId, runId);
+}
+
+export function getJarvisRun(userId: string, runId: string) {
+  const db = getDb();
+  const run = db.prepare('SELECT * FROM jarvis_agent_runs WHERE id = ? AND user_id = ?').get(runId, userId) as any;
+  if (!run) return null;
+  const logs = db.prepare('SELECT * FROM jarvis_agent_logs WHERE run_id = ? ORDER BY created_at ASC').all(runId);
+  const selected: string[] = (() => { try { return JSON.parse(run.selected_agents_json || '[]'); } catch { return []; } })();
+  const hiredDef = SPECIALIST_AGENTS.find((a) => a.id === selected[0]) || SPECIALIST_AGENTS[0];
+  const payload = (() => { try { return JSON.parse(run.confirmation_payload_json || '{}'); } catch { return {}; } })();
+  return {
+    ...run,
+    selected_agents: selected,
+    hired_agent: { id: hiredDef.id, name: hiredDef.name, role: hiredDef.role, color: hiredDef.color },
+    confirmation_payload: payload,
+    client_action: payload?.client_action || null,
+    logs,
+  };
+}

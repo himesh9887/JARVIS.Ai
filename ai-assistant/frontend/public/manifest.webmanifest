@@ -1,0 +1,18 @@
+{
+  "name": "AURA J.A.R.V.I.S. AI Assistant",
+  "short_name": "JARVIS",
+  "description": "Personal AI co-pilot with Hindi/English neural voice, multi-agent brain, WhatsApp & social automation, and screen awareness.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#06090f",
+  "theme_color": "#06090f",
+  "icons": [
+    {
+      "src": "/jarvis-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

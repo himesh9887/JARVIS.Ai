@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: aura-jarvis-app
+    runtime: node
+    plan: starter
+    buildCommand: cd ai-assistant/frontend && npm install && npm run build && cd ../backend && npm install && npm run build
+    startCommand: cd ai-assistant/backend && NODE_ENV=production node dist/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SQLITE_PATH
+        value: /var/data/aura.db
+      - key: UPLOAD_DIR
+        value: /var/data/uploads
+      - key: DEFAULT_AI_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+    disk:
+      name: aura-data
+      mountPath: /var/data
+      sizeGB: 2

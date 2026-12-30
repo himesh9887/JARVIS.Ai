@@ -1,0 +1,335 @@
+const opts = (method = 'GET', body?: unknown): RequestInit => ({
+  method,
+  credentials: 'include',
+  headers: body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
+  body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
+});
+
+const API_BASE = ((import.meta as any).env?.VITE_API_BASE || '').replace(/\/+$/, '');
+
+async function json<T>(url: string, init?: RequestInit): Promise<T> {
+  const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
+  const resp = await fetch(fullUrl, { credentials: 'include', ...init });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || `Request failed (${resp.status})`);
+  return data as T;
+}
+
+export const api = {
+  // Auth
+  me: () => json<{ user: any; profile: any }>('/api/auth/me'),
+  register: (email: string, password: string, displayName: string, phone?: string) =>
+    json<{ user: any }>('/api/auth/register', opts('POST', { email, password, displayName, phone })),
+  login: (email: string, password: string) =>
+    json<{ user: any }>('/api/auth/login', opts('POST', { email, password })),
+  logout: () => json<{ ok: boolean }>('/api/auth/logout', opts('POST')),
+  updateProfile: (payload: Record<string, unknown>) =>
+    json<{ user: any; profile: any }>('/api/auth/profile', opts('PATCH', payload)),
+
+  // Chat
+  personalities: () => json<{ personalities: any[] }>('/api/chat/personalities'),
+  models: () => json<{ models: any[] }>('/api/chat/models'),
+  conversations: (q = '', saved = false) =>
+    json<{ conversations: any[] }>(`/api/chat/conversations?q=${encodeURIComponent(q)}&saved=${saved}`),
+  createConversation: (title?: string, projectId?: string | null, personalityId?: string) =>
+    json<{ conversation: any }>('/api/chat/conversations', opts('POST', { title, projectId, personalityId })),
+  getConversation: (id: string) => json<{ conversation: any; messages: any[] }>(`/api/chat/conversations/${id}`),
+  updateConversation: (id: string, payload: Record<string, unknown>) =>
+    json<{ conversation: any }>(`/api/chat/conversations/${id}`, opts('PATCH', payload)),
+  deleteConversation: (id: string) => json<{ ok: boolean }>(`/api/chat/conversations/${id}`, opts('DELETE')),
+  shareConversation: (id: string) => json<{ shareToken: string; sharePath: string }>(`/api/chat/conversations/${id}/share`, opts('POST')),
+  revokeShare: (id: string) => json<{ ok: boolean }>(`/api/chat/conversations/${id}/share`, opts('DELETE')),
+  summarizeConversation: (id: string) => json<{ summary: string }>(`/api/chat/conversations/${id}/summarize`, opts('POST')),
+  editMessage: (messageId: string, content: string, truncateAfter = true) =>
+    json<{ ok: boolean; id: string; content: string }>(`/api/chat/messages/${messageId}`, opts('PATCH', { content, truncateAfter })),
+  feedback: (messageId: string, rating: 'like' | 'dislike') =>
+    json<{ ok: boolean }>(`/api/chat/messages/${messageId}/feedback`, opts('POST', { rating })),
+  deleteMessage: (messageId: string) => json<{ ok: boolean }>(`/api/chat/messages/${messageId}`, opts('DELETE')),
+
+  // Workspace
+  memories: () => json<{ memories: any[] }>('/api/memory'),
+  addMemory: (content: string, category = 'preference') =>
+    json<{ memory: any }>('/api/memory', opts('POST', { content, category })),
+  deleteMemory: (id: string) => json<{ ok: boolean }>(`/api/memory/${id}`, opts('DELETE')),
+  projects: () => json<{ projects: any[] }>('/api/projects'),
+  createProject: (name: string, description = '', instructions = '') =>
+    json<{ project: any }>('/api/projects', opts('POST', { name, description, instructions })),
+  deleteProject: (id: string) => json<{ ok: boolean }>(`/api/projects/${id}`, opts('DELETE')),
+  files: () => json<{ files: any[] }>('/api/files'),
+  fileContent: (id: string) => json<{ file: any }>(`/api/files/${id}/content`),
+  deleteFile: (id: string) => json<{ ok: boolean }>(`/api/files/${id}`, opts('DELETE')),
+  cleanFile: (id: string, payload: { dropDuplicates?: boolean; fillMissing?: 'none' | 'median_or_mode' | 'drop_rows' }) =>
+    json<{ cleanedCsv: string; stats: any; analysis: any; filename: string }>(`/api/files/${id}/clean`, opts('POST', payload)),
+  compareFiles: (fileIdA: string, fileIdB: string) =>
+    json<any>('/api/files/compare', opts('POST', { fileIdA, fileIdB })),
+  uploadFile: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return json<{ file: any }>('/api/files/upload', opts('POST', fd));
+  },
+  documents: () => json<{ documents: any[] }>('/api/documents'),
+  generateDocument: (payload: { title: string; content: string; docType?: string; format: 'pdf' | 'doc' | 'md' | 'csv' }) =>
+    json<{ document: any }>('/api/documents/generate', opts('POST', payload)),
+  search: (query: string, limit = 6) => json<{ citations: any[] }>('/api/tools/search', opts('POST', { query, limit })),
+  fetchPage: (url: string) => json<{ url: string; title: string; text: string; publishedHint: string | null }>('/api/tools/fetch-page', opts('POST', { url })),
+  imageHistory: () => json<{ images: any[] }>('/api/images/history'),
+  generateImage: (prompt: string, size = '1024x1024', style = 'general') =>
+    json<{ success: boolean; imageUrl?: string; b64Json?: string; error?: string; id?: string }>('/api/tools/image', opts('POST', { prompt, size, style })),
+  agentTasks: () => json<{ tasks: any[] }>('/api/agents/tasks'),
+  runAgentTask: (goal: string, options?: { attachmentIds?: string[]; confirmed?: boolean }) =>
+    json<{ task: any }>('/api/agents/tasks', opts('POST', { goal, ...(options || {}) })),
+  getAgentTask: (id: string) => json<{ task: any }>(`/api/agents/tasks/${id}`),
+  deleteAgentTask: (id: string) => json<{ ok: boolean }>(`/api/agents/tasks/${id}`, opts('DELETE')),
+  agentSchedules: () => json<{ schedules: any[] }>('/api/agents/schedules'),
+  createAgentSchedule: (name: string, goal: string, cadence: 'daily' | 'weekly' | 'monthly') =>
+    json<{ schedule: any }>('/api/agents/schedules', opts('POST', { name, goal, cadence })),
+  deleteAgentSchedule: (id: string) => json<{ ok: boolean }>(`/api/agents/schedules/${id}`, opts('DELETE')),
+
+  // Personal Assistant & Education
+  personalTasks: (status = '') => json<{ tasks: any[] }>(`/api/personal/tasks${status ? `?status=${status}` : ''}`),
+  createPersonalTask: (payload: Record<string, unknown>) => json<{ task: any }>('/api/personal/tasks', opts('POST', payload)),
+  updatePersonalTask: (id: string, payload: Record<string, unknown>) => json<{ task: any }>(`/api/personal/tasks/${id}`, opts('PATCH', payload)),
+  deletePersonalTask: (id: string) => json<{ ok: boolean }>(`/api/personal/tasks/${id}`, opts('DELETE')),
+  notifications: () => json<{ notifications: any[] }>('/api/personal/notifications'),
+  markNotificationRead: (id: string) => json<{ ok: boolean }>(`/api/personal/notifications/${id}/read`, opts('PATCH')),
+  personalIntegrations: () => json<{ integrations: any[] }>('/api/personal/integrations'),
+  studyProgress: () => json<{ items: any[] }>('/api/education/progress'),
+  addStudyProgress: (payload: Record<string, unknown>) => json<{ item: any }>('/api/education/progress', opts('POST', payload)),
+  updateStudyProgress: (id: string, payload: Record<string, unknown>) => json<{ item: any }>(`/api/education/progress/${id}`, opts('PATCH', payload)),
+  deleteStudyProgress: (id: string) => json<{ ok: boolean }>(`/api/education/progress/${id}`, opts('DELETE')),
+
+  // Admin
+  adminStats: () => json<{ stats: any }>('/api/admin/stats'),
+  adminUsers: (q = '') => json<{ users: any[] }>(`/api/admin/users?q=${encodeURIComponent(q)}`),
+  adminUpdateUser: (id: string, payload: Record<string, unknown>) =>
+    json<{ user: any }>(`/api/admin/users/${id}`, opts('PATCH', payload)),
+  adminProviders: () => json<{ providers: any[]; models: any[] }>('/api/admin/providers'),
+  adminUpdateProvider: (id: string, payload: Record<string, unknown>) =>
+    json<{ ok: boolean }>(`/api/admin/providers/${id}`, opts('PATCH', payload)),
+  adminCreateModel: (payload: Record<string, unknown>) =>
+    json<{ model: any }>('/api/admin/models', opts('POST', payload)),
+  adminUpdateModel: (id: string, payload: Record<string, unknown>) =>
+    json<{ ok: boolean }>(`/api/admin/models/${id}`, opts('PATCH', payload)),
+  adminTools: () => json<{ tools: any[] }>('/api/admin/tools'),
+  adminToggleTool: (id: string, enabled: boolean) =>
+    json<{ ok: boolean }>(`/api/admin/tools/${id}`, opts('PATCH', { enabled })),
+  adminPlans: () => json<{ plans: any[] }>('/api/admin/plans'),
+  adminUpdatePlan: (plan: string, payload: Record<string, unknown>) =>
+    json<{ plan: any }>(`/api/admin/plans/${plan}`, opts('PATCH', payload)),
+  adminKnowledge: () => json<{ items: any[] }>('/api/admin/knowledge'),
+  adminAddKnowledge: (payload: { title: string; category?: string; content: string }) =>
+    json<{ item: any }>('/api/admin/knowledge', opts('POST', payload)),
+  adminToggleKnowledge: (id: string, enabled: boolean) =>
+    json<{ ok: boolean }>(`/api/admin/knowledge/${id}`, opts('PATCH', { enabled })),
+  adminDeleteKnowledge: (id: string) => json<{ ok: boolean }>(`/api/admin/knowledge/${id}`, opts('DELETE')),
+  adminSessions: () => json<{ sessions: any[] }>('/api/admin/sessions'),
+  adminRevokeSession: (id: string) => json<{ ok: boolean }>(`/api/admin/sessions/${id}`, opts('DELETE')),
+  adminSettings: () => json<{ settings: any[]; envStatus: Array<{ key: string; configured: boolean }> }>('/api/admin/settings'),
+  adminUpdateSetting: (key: string, value: string) =>
+    json<{ ok: boolean }>('/api/admin/settings', opts('PATCH', { key, value })),
+  adminAuditLogs: () => json<{ logs: any[] }>('/api/admin/audit-logs'),
+
+  // Voice (ElevenLabs Primary TTS)
+  voiceStatus: () => json<{
+    primaryProvider: 'edge' | 'elevenlabs' | 'browser';
+    edgeConfigured?: boolean;
+    elevenlabsConfigured: boolean;
+    modelId: string;
+    defaultVoiceId: string | null;
+    supportsMultilingualHindiEnglish: boolean;
+    conversationalAgentConfigured: boolean;
+  }>('/api/voice/status'),
+  voiceVoices: (refresh = false) =>
+    json<{ provider: string; source?: string; warning?: string; voices: any[] }>(`/api/voice/voices${refresh ? '?refresh=true' : ''}`),
+  convaiSession: () => json<{ ready: boolean; signedUrl?: string; reason?: string }>('/api/voice/convai/session'),
+
+  // JARVIS Mode APIs
+  jarvisStatus: () => json<any>('/api/jarvis/status'),
+  jarvisSettings: () => json<{ settings: any }>('/api/jarvis/settings'),
+  jarvisUpdateSettings: (payload: Record<string, unknown>) =>
+    json<{ settings: any }>('/api/jarvis/settings', opts('PATCH', payload)),
+  jarvisAgents: () => json<{ agents: any[] }>('/api/jarvis/agents'),
+  jarvisOrchestrate: (payload: { prompt: string; confirmed?: boolean; providerId?: string; modelName?: string; language?: 'en' | 'hi' | 'hinglish'; responseStyle?: 'concise' | 'balanced' | 'detailed'; agentId?: string }) =>
+    json<{ run: any }>('/api/jarvis/orchestrate', opts('POST', payload)),
+  jarvisConfirmRun: (runId: string, approve: boolean) =>
+    json<{ run: any }>(`/api/jarvis/orchestrate/confirm/${runId}`, opts('POST', { approve })),
+  jarvisRuns: () => json<{ runs: any[]; activeRuns: any[] }>('/api/jarvis/runs'),
+  jarvisGetRun: (id: string) => json<{ run: any }>(`/api/jarvis/runs/${id}`),
+  jarvisStopRun: (runId: string) => json<{ ok: boolean; stopped: boolean }>(`/api/jarvis/stop/${runId}`, opts('POST')),
+  jarvisEmergencyStop: () => json<{ ok: boolean; abortedRuns: number; desktopPermissionsReset: boolean; desktopAgentStopped: boolean }>('/api/jarvis/emergency-stop', opts('POST')),
+  jarvisMetrics: () => json<{ metrics: any }>('/api/jarvis/system/metrics'),
+  jarvisMonitors: () => json<{ monitors: any[] }>('/api/jarvis/monitors'),
+  jarvisAddMonitor: (payload: { name: string; target_url: string; kind: 'website' | 'dev_server' }) =>
+    json<{ monitor: any }>('/api/jarvis/monitors', opts('POST', payload)),
+  jarvisDeleteMonitor: (id: string) => json<{ ok: boolean }>(`/api/jarvis/monitors/${id}`, opts('DELETE')),
+  jarvisCheckMonitors: () => json<{ monitors: any[] }>('/api/jarvis/monitors/check', opts('POST')),
+  jarvisAlerts: () => json<{ alerts: any[] }>('/api/jarvis/alerts'),
+  jarvisAckAlert: (id: string) => json<{ ok: boolean }>(`/api/jarvis/alerts/${id}/ack`, opts('PATCH')),
+  jarvisDesktopStatus: () => json<any>('/api/jarvis/desktop/status'),
+  jarvisDesktopOpenApp: (app: string) => json<any>('/api/jarvis/desktop/apps/open', opts('POST', { app })),
+  jarvisDesktopOpenUrl: (url: string) => json<any>('/api/jarvis/desktop/browser/open', opts('POST', { url })),
+  jarvisDesktopWindows: () => json<{ windows: any[] }>('/api/jarvis/desktop/windows'),
+  jarvisDesktopFocusWindow: (pid: number) => json<any>('/api/jarvis/desktop/windows/focus', opts('POST', { pid })),
+  jarvisFocusSelf: () => json<any>('/api/jarvis/desktop/windows/focus-jarvis', opts('POST')),
+  jarvisDesktopSearchFiles: (query: string) => json<{ results: any[] }>('/api/jarvis/desktop/files/search', opts('POST', { query })),
+  jarvisDesktopOrganizeFiles: (folder: string, dryRun = true) => json<any>('/api/jarvis/desktop/files/organize', opts('POST', { folder, dryRun })),
+  jarvisDesktopDeleteFile: (filePath: string, confirmed: boolean) => json<any>('/api/jarvis/desktop/files/delete', opts('POST', { path: filePath, confirmed })),
+  jarvisDesktopDevList: () => json<{ tasks: any[]; running: any[] }>('/api/jarvis/desktop/dev/list'),
+  jarvisDesktopDevStart: (task: string, cwd?: string) => json<any>('/api/jarvis/desktop/dev/start', opts('POST', { task, cwd })),
+  jarvisDesktopDevStop: (id: string) => json<any>('/api/jarvis/desktop/dev/stop', opts('POST', { id })),
+  jarvisQuickControl: (action: 'volume_up' | 'volume_down' | 'mute' | 'play_pause' | 'brightness_up' | 'brightness_down' | 'lock_screen') =>
+    json<any>('/api/jarvis/desktop/quick-control', opts('POST', { action })),
+  jarvisAnalyzeScreen: (payload: { consent: true; source: 'desktop_agent' | 'provided_image'; imageDataUrl?: string; question?: string; language?: 'en' | 'hi' | 'hinglish'; autoAssist?: boolean; guideMode?: boolean }) =>
+    json<any>('/api/jarvis/screen/capture-and-analyze', opts('POST', payload)),
+  jarvisGeneratePdfDoc: (idea: string, title?: string) =>
+    json<{ ok: boolean; fileName: string; title: string; downloadUrl: string; markdown: string }>('/api/jarvis/docs/generate', opts('POST', { idea, title })),
+  jarvisWorkflows: () => json<{ workflows: any[] }>('/api/jarvis/workflows'),
+  jarvisCreateWorkflow: (payload: Record<string, unknown>) => json<{ workflow: any }>('/api/jarvis/workflows', opts('POST', payload)),
+  jarvisDeleteWorkflow: (id: string) => json<{ ok: boolean }>(`/api/jarvis/workflows/${id}`, opts('DELETE')),
+  jarvisRunWorkflow: (id: string) => json<{ result: any }>(`/api/jarvis/workflows/${id}/run`, opts('POST')),
+  jarvisVoiceMatchWorkflow: (phrase: string) => json<{ matched: any | null }>('/api/jarvis/workflows/voice-match', opts('POST', { phrase })),
+  jarvisSmartDevices: () => json<{ homeAssistantConfigured: boolean; devices: any[] }>('/api/jarvis/smart-home/devices'),
+  jarvisAddSmartDevice: (payload: Record<string, unknown>) => json<{ device: any }>('/api/jarvis/smart-home/devices', opts('POST', payload)),
+  jarvisToggleSmartDeviceAuth: (id: string, authorized: boolean) => json<{ device: any }>(`/api/jarvis/smart-home/devices/${id}`, opts('PATCH', { authorized })),
+  jarvisDeleteSmartDevice: (id: string) => json<{ ok: boolean }>(`/api/jarvis/smart-home/devices/${id}`, opts('DELETE')),
+  jarvisSmartCommand: (id: string, command: string, value?: number) =>
+    json<{ ok: boolean; configured: boolean; state?: any; error?: string }>(`/api/jarvis/smart-home/devices/${id}/command`, opts('POST', { command, value })),
+  jarvisAudit: () => json<{ logs: any[] }>('/api/jarvis/audit'),
+  jarvisWhatsappStatus: () => json<{ status: 'disconnected' | 'connecting' | 'qr' | 'connected'; qrDataUrl: string | null; phone: string | null; pushName: string | null; lastError: string | null; autoReply: boolean; pendingCount: number }>('/api/jarvis/whatsapp/status'),
+  jarvisWhatsappConnect: () => json<any>('/api/jarvis/whatsapp/connect', opts('POST')),
+  jarvisWhatsappDisconnect: (logout = false) => json<any>('/api/jarvis/whatsapp/disconnect', opts('POST', { logout })),
+  jarvisWhatsappAutoReply: (enabled: boolean) => json<{ ok: boolean; autoReply: boolean }>('/api/jarvis/whatsapp/auto-reply', opts('POST', { enabled })),
+  jarvisWhatsappInbox: () => json<{ inbox: any[] }>('/api/jarvis/whatsapp/inbox'),
+  jarvisWhatsappApprove: (id: string, reply?: string) => json<{ ok: boolean; item: any }>(`/api/jarvis/whatsapp/inbox/${id}/approve`, opts('POST', { reply })),
+  jarvisWhatsappSkip: (id: string) => json<{ ok: boolean; item: any }>(`/api/jarvis/whatsapp/inbox/${id}/skip`, opts('POST')),
+  jarvisWhatsappProtected: () => json<{ protectedChats: any[] }>('/api/jarvis/whatsapp/protected'),
+  jarvisWhatsappAddProtected: (target: string, kind: 'archived' | 'locked') => json<{ ok: boolean; protectedChats: any[] }>('/api/jarvis/whatsapp/protected', opts('POST', { target, kind })),
+  jarvisWhatsappRemoveProtected: (jid: string) => json<{ ok: boolean; protectedChats: any[] }>(`/api/jarvis/whatsapp/protected/${encodeURIComponent(jid)}`, opts('DELETE')),
+  jarvisWhatsappUrgent: () => json<{ alerts: any[] }>('/api/jarvis/whatsapp/urgent'),
+  jarvisWhatsappAckUrgent: (id?: string) => json<{ ok: boolean; alerts: any[] }>('/api/jarvis/whatsapp/urgent/ack', opts('POST', { id })),
+  jarvisHubConnections: () => json<{ connections: any[] }>('/api/jarvis/hub/connections'),
+  jarvisHubSaveConnection: (payload: Record<string, unknown>) => json<any>('/api/jarvis/hub/connections', opts('POST', payload)),
+  jarvisHubDisconnect: (provider: string) => json<any>(`/api/jarvis/hub/connections/${provider}`, opts('DELETE')),
+  jarvisHubOAuthUrl: (provider: 'google' | 'linkedin') => json<{ url: string; redirectUri: string }>(`/api/jarvis/hub/oauth/${provider}/url?origin=${encodeURIComponent(window.location.origin)}`),
+  jarvisHubInbox: () => json<{ inbox: any[] }>('/api/jarvis/hub/inbox'),
+  jarvisHubSyncInbox: () => json<{ ok: boolean; synced: number; inbox: any[] }>('/api/jarvis/hub/inbox/sync', opts('POST')),
+  jarvisHubApproveInbox: (id: string, reply?: string) => json<any>(`/api/jarvis/hub/inbox/${id}/approve`, opts('POST', { reply })),
+  jarvisHubSkipInbox: (id: string) => json<any>(`/api/jarvis/hub/inbox/${id}/skip`, opts('POST')),
+  jarvisHubDraftEmail: (to: string, topic: string, language = 'en') => json<{ subject: string; body: string }>('/api/jarvis/hub/email/draft', opts('POST', { to, topic, language })),
+  jarvisHubSendEmail: (to: string, subject: string, body: string) => json<any>('/api/jarvis/hub/email/send', opts('POST', { to, subject, body })),
+  jarvisHubCalendarEvents: () => json<{ events: any[] }>('/api/jarvis/hub/calendar/events'),
+  jarvisHubCreateEvent: (payload: { summary: string; startIso: string; endIso: string; description?: string }) => json<any>('/api/jarvis/hub/calendar/events', opts('POST', payload)),
+  jarvisHubAnalyzeCert: (imageDataUrl: string, notes?: string) => json<{ title: string; description: string; hashtags: string[]; postText: string }>('/api/jarvis/hub/linkedin/analyze-image', opts('POST', { imageDataUrl, notes })),
+  jarvisHubPostLinkedIn: (postText: string, imageDataUrl?: string) => json<any>('/api/jarvis/hub/linkedin/post', opts('POST', { postText, imageDataUrl })),
+  jarvisHubPostFacebook: (message: string) => json<any>('/api/jarvis/hub/facebook/post', opts('POST', { message })),
+};
+
+export interface AudioStreamResult {
+  blob: Blob;
+  provider: string;
+  voiceId: string;
+  modelId: string;
+  charCount: number;
+}
+
+async function fetchAudioStream(url: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<AudioStreamResult> {
+  const resp = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    throw new Error(err.error || `Audio stream failed (${resp.status})`);
+  }
+  const blob = await resp.blob();
+  return {
+    blob,
+    provider: resp.headers.get('X-Voice-Provider') || 'elevenlabs',
+    voiceId: resp.headers.get('X-Voice-Id') || '',
+    modelId: resp.headers.get('X-Voice-Model') || '',
+    charCount: Number(resp.headers.get('X-Voice-Chars') || 0),
+  };
+}
+
+export const synthesizeTts = (
+  payload: { text: string; voiceId?: string; speed?: number },
+  signal?: AbortSignal
+) => fetchAudioStream('/api/voice/tts', payload, signal);
+
+export const previewVoice = (
+  payload: { voiceId?: string; language: 'en' | 'hi' },
+  signal?: AbortSignal
+) => fetchAudioStream('/api/voice/preview', payload, signal);
+
+export interface StreamHandlers {
+  onMeta?: (data: any) => void;
+  onStatus?: (label: string) => void;
+  onCitations?: (citations: any[]) => void;
+  onToken?: (token: string) => void;
+  onDone?: (data: any) => void;
+  onError?: (error: string) => void;
+}
+
+export async function streamChat(
+  payload: {
+    conversationId?: string;
+    content: string;
+    providerId?: string;
+    modelName?: string;
+    personalityId?: string;
+    webSearch?: boolean;
+    attachmentIds?: string[];
+  },
+  handlers: StreamHandlers,
+  signal?: AbortSignal
+): Promise<void> {
+  const resp = await fetch('/api/chat/stream', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!resp.ok || !resp.body) {
+    const err = await resp.json().catch(() => ({}));
+    handlers.onError?.(err.error || `Stream failed (${resp.status})`);
+    return;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let eventName = 'message';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop() ?? '';
+
+    for (const block of chunks) {
+      const lines = block.split('\n');
+      let dataStr = '';
+      eventName = 'message';
+      for (const l of lines) {
+        if (l.startsWith('event:')) eventName = l.slice(6).trim();
+        else if (l.startsWith('data:')) dataStr += l.slice(5).trim();
+      }
+      if (!dataStr) continue;
+      try {
+        const data = JSON.parse(dataStr);
+        if (eventName === 'meta') handlers.onMeta?.(data);
+        else if (eventName === 'status') handlers.onStatus?.(data.label);
+        else if (eventName === 'citations') handlers.onCitations?.(data.citations || []);
+        else if (eventName === 'token') handlers.onToken?.(data.token || '');
+        else if (eventName === 'done') handlers.onDone?.(data);
+        else if (eventName === 'error') handlers.onError?.(data.error || 'Error');
+      } catch { /* ignore malformed frame */ }
+    }
+  }
+}

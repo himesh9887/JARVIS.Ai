@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "openApps": false,
+    "fileRead": false,
+    "fileWrite": false,
+    "screenCapture": false,
+    "windowManagement": false,
+    "openUrls": false,
+    "devTasks": false
+  },
+  "authorizedRoots": [
+    "C:\\Users\\YOUR_NAME\\Documents",
+    "C:\\Users\\YOUR_NAME\\Desktop"
+  ]
+}

@@ -1,0 +1,663 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import makeWASocket, {
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState,
+  type WASocket,
+} from '@whiskeysockets/baileys';
+import QRCode from 'qrcode';
+import { getDb } from '../../database/db.js';
+import { newId } from '../../utils/crypto.js';
+import { writeAudit } from '../../utils/audit.js';
+import { generateWithFallback } from '../../providers/aiOrchestrator.js';
+import { callDesktopAgent } from './desktopBridge.js';
+
+export function isUrgentWhatsAppMessage(text: string): boolean {
+  const raw = String(text || '');
+  return (
+    /\b(urgent|emergency|asap|very\s+important|call\s+me|call\s+karo|call\s+kar|baat\s+karni\s+hai|baat\s+karna\s+hai|zaroori|jaruri|turant|fatafat|hospital|accident)\b/i.test(raw) ||
+    /अर्जेंट|जरूरी|तुरंत|इमरजेंसी|बात\s*करनी\s*है|कॉल\s*करो/.test(raw)
+  );
+}
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const AUTH_BASE_DIR = path.resolve(__dirname, '../../../data/wa-auth');
+
+type ConnState = 'disconnected' | 'connecting' | 'qr' | 'connected';
+
+interface UserWaSession {
+  sock: WASocket | null;
+  status: ConnState;
+  qrDataUrl: string | null;
+  phone: string | null;
+  pushName: string | null;
+  lastError: string | null;
+  contacts: Map<string, string>; // lower name -> jid
+  archivedJids: Set<string>;
+  lockedJids: Set<string>;
+  reconnecting?: boolean;
+}
+
+const sessions = new Map<string, UserWaSession>();
+
+const silentLogger: any = {
+  level: 'silent',
+  child: () => silentLogger,
+  trace: () => {},
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+  fatal: () => {},
+};
+
+function ensureAuthDir(userId: string): string {
+  const safe = userId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const dir = path.join(AUTH_BASE_DIR, safe);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function getOrCreateSession(userId: string): UserWaSession {
+  let s = sessions.get(userId);
+  if (!s) {
+    const archivedJids = new Set<string>();
+    const lockedJids = new Set<string>();
+    try {
+      const rows = getDb()
+        .prepare('SELECT jid, kind FROM jarvis_whatsapp_protected_chats WHERE user_id = ?')
+        .all(userId) as Array<{ jid: string; kind: string }>;
+      for (const r of rows) {
+        if (r.kind === 'locked') lockedJids.add(r.jid);
+        else archivedJids.add(r.jid);
+      }
+    } catch { /* ignore before table init */ }
+    s = {
+      sock: null, status: 'disconnected', qrDataUrl: null, phone: null, pushName: null, lastError: null,
+      contacts: new Map(), archivedJids, lockedJids,
+    };
+    sessions.set(userId, s);
+  }
+  return s;
+}
+
+function extractMessageDetails(msg: any): { text: string; isStatusReply: boolean; statusContext: string } {
+  const m = msg?.message;
+  if (!m) return { text: '', isStatusReply: false, statusContext: '' };
+  const text = (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.buttonsResponseMessage?.selectedDisplayText ||
+    m.listResponseMessage?.title ||
+    ''
+  ).trim();
+  const ctx = m.extendedTextMessage?.contextInfo;
+  const isStatusReply = ctx?.remoteJid === 'status@broadcast';
+  const qm = ctx?.quotedMessage;
+  const statusContext = isStatusReply
+    ? String(qm?.conversation || qm?.extendedTextMessage?.text || qm?.imageMessage?.caption || qm?.videoMessage?.caption || 'WhatsApp Status').trim()
+    : '';
+  return { text, isStatusReply, statusContext };
+}
+
+const ELDER_RELATIONS: Array<{ re: RegExp; label: string }> = [
+  { re: /\bchacha(?:\s*ji)?\b|चाचा/i, label: 'Chacha ji' },
+  { re: /\bchachi(?:\s*ji)?\b|चाची/i, label: 'Chachi ji' },
+  { re: /\btau(?:\s*ji)?\b|ताऊ/i, label: 'Tau ji' },
+  { re: /\btai(?:\s*ji)?\b|ताई/i, label: 'Tai ji' },
+  { re: /\b(papa|papaji|pita|pitaji|dad|father|babuji)(?:\s*ji)?\b|पापा|पिता/i, label: 'Papa ji' },
+  { re: /\b(mummy|mummyji|mom|mother|maa|maaji|mata|mataji|ammi)(?:\s*ji)?\b|मम्मी|माँ|माता/i, label: 'Mummy ji' },
+  { re: /\bnana(?:\s*ji)?\b|नाना/i, label: 'Nana ji' },
+  { re: /\bnani(?:\s*ji)?\b|नानी/i, label: 'Nani ji' },
+  { re: /\bmama(?:\s*ji)?\b|मामा/i, label: 'Mama ji' },
+  { re: /\bmami(?:\s*ji)?\b|मामी/i, label: 'Mami ji' },
+  { re: /\bdada(?:\s*ji)?\b|दादा/i, label: 'Dada ji' },
+  { re: /\bdadi(?:\s*ji)?\b|दादी/i, label: 'Dadi ji' },
+  { re: /\bbua(?:\s*ji)?\b|बुआ/i, label: 'Bua ji' },
+  { re: /\bfufa(?:\s*ji)?\b|फूफा/i, label: 'Fufa ji' },
+  { re: /\bmausa(?:\s*ji)?\b|मौसा/i, label: 'Mausa ji' },
+  { re: /\bmausi(?:\s*ji)?\b|मौसी/i, label: 'Mausi ji' },
+];
+
+export function detectSenderRelationship(senderName: string, incomingText: string): string {
+  const msg = incomingText.toLowerCase();
+
+  for (const rel of ELDER_RELATIONS) {
+    if (rel.re.test(senderName)) {
+      return `FAMILY_ELDER (${rel.label}): STRICTLY address them ONLY as "${rel.label}" (e.g., if they say Hi/Hello, reply "Hello ${rel.label}, batayein kya kaam hai?" or "Haan ${rel.label}, namaste! Kahiye kya kaam tha?"). NEVER use their personal/first name (like Suresh/Ramesh/etc.), NEVER use "bhai" or "yaar", and NEVER use "tu". Always use "aap" / "ji".`;
+    }
+  }
+  if (/\b(sir|mam|ma'am|madam|boss|teacher|prof|dr)\b/i.test(senderName) || /\b(sir|ma'am|madam)\b/i.test(msg) || /सर|मैम|मैडम/.test(senderName)) {
+    return 'FORMAL_RESPECT: Reply politely using ONLY "Sir" or "Ma\'am" + "ji" / "aap" (do not use their first name). NEVER use "bhai" or "tu".';
+  }
+  if (/\b(sister|behan|behen|chhoti|choti)\b/i.test(senderName) || /सिस्टर|बहन/.test(senderName) || /\b(bhaiya|bhaiyaa|bhaiyaji)\b/i.test(msg) || /भैया/.test(incomingText)) {
+    return 'SISTER_OR_GIRL_CALLING_BHAIYA: She calls you Bhaiya (e.g. Sister Ji). Reply warmly like an affectionate elder brother ("Haan behna", "Bolo", light friendly mazaak allowed). NEVER call her "bhai" or "Sir".';
+  }
+  if (/\b(bhaiya|bhaiyaa|bhaiyaji|bhaisahab)(?:\s*ji)?\b/i.test(senderName) || /भैया/.test(senderName)) {
+    return 'ELDER_BROTHER_BHAIYA: STRICTLY address him ONLY as "Bhaiya" (e.g., "Haan Bhaiya, batayein kya kaam hai?"). NEVER use his personal/first name, NEVER use "tu", and always use "aap" / "ji".';
+  }
+  if (/\b(bhai|bro|yaar|dost)\b/i.test(senderName) || /भाई|दोस्त/.test(senderName) || /\b(bhai|bro|yaar|dost|oye)\b/i.test(msg)) {
+    return 'FRIEND_BHAI: Contact is a friend/buddy. Reply casually and warmly like a close friend using "yaar", "bhai", or "dost".';
+  }
+  return 'NEUTRAL_AUTO: Check name/tone carefully — if male friend/peer, casual "yaar" / "bhai" / "dost" is great; if female friend use polite warm tone (never "bhai"); if elder or unclear keep it respectful with "aap" / "ji" and never use personal name rudely.';
+}
+
+async function draftReplyForIncoming(
+  userId: string,
+  senderJid: string,
+  senderName: string,
+  incomingText: string,
+  statusContext = ''
+): Promise<string> {
+  try {
+    const db = getDb();
+    const user = db.prepare('SELECT display_name FROM users WHERE id = ?').get(userId) as { display_name?: string } | undefined;
+    const mems = db.prepare('SELECT content FROM user_memory WHERE user_id = ? ORDER BY created_at DESC LIMIT 10').all(userId) as Array<{ content: string }>;
+    const memBlock = mems.length ? `\nUser context:\n${mems.map((m) => `- ${m.content}`).join('\n')}` : '';
+    const statusNote = statusContext ? `\nNote: The sender is replying to ${user?.display_name || 'the user'}'s WhatsApp Status ("${statusContext.slice(0, 120)}").` : '';
+
+    // Load last 6 exchanges with this exact sender for natural continuity
+    const prevMsgs = db.prepare(`
+      SELECT incoming_text, final_reply FROM jarvis_whatsapp_inbox
+      WHERE user_id = ? AND sender_jid = ? AND final_reply != ''
+      ORDER BY created_at DESC LIMIT 6
+    `).all(userId, senderJid) as Array<{ incoming_text: string; final_reply: string }>;
+    prevMsgs.reverse();
+    const convoBlock = prevMsgs.length
+      ? `\nRecent chat with ${senderName}:\n${prevMsgs.map((p) => `Them: ${p.incoming_text}\nYou: ${p.final_reply}`).join('\n')}`
+      : '';
+
+    const relationshipHint = detectSenderRelationship(senderName, incomingText);
+
+    const res = await generateWithFallback(
+      userId,
+      [
+        {
+          role: 'system',
+          content:
+            `You are drafting a WhatsApp reply on behalf of ${user?.display_name || 'the user'} via J.A.R.V.I.S.\n` +
+            `DETECTED RELATIONSHIP RULE (MUST FOLLOW): ${relationshipHint}\n` +
+            'MOOD, COMEDY & EMOTION MATCHING (Think & feel before replying!):\n' +
+            '- If the sender is joking, teasing, doing comedy/mazaak-masti (😂, haha, lol, memes, funny banter): reply with witty, fun, playful banter matching their energy (while still respecting elders!).\n' +
+            '- If the sender is emotional, sad, stressed, upset, or sharing personal feelings: reply with genuine empathy, care, and comforting human warmth—never cold or robotic.\n' +
+            '- If the sender shares good news / celebration / birthday: match their excitement warmly.\n' +
+            '- If it is normal/serious/work chat: respond thoughtfully, clearly, and helpfully based on the conversation context.\n' +
+            'ADDITIONAL RULES:\n' +
+            '1. MONEY / UDHAR / PAYMENT REQUESTS: If sender asks for money, loan, UPI, GPay, PhonePe, Paytm, or "paise bhej/daal de": NEVER promise immediate payment. Politely say: "Abhi paise arrange nahi ho paa rahe hain, jaise hi aayenge main daal dunga, warna abhi nahi ho payega" (matching their relationship tone).\n' +
+            '2. Match the incoming message language (Hindi, Hinglish, or English) naturally. Keep it crisp (1-2 sentences), ready to send directly — no quotes or explanations.' +
+            memBlock + statusNote + convoBlock,
+        },
+        {
+          role: 'user',
+          content: `Sender Name: "${senderName || 'Contact'}"\nIncoming WhatsApp message:\n"${incomingText}"\n\nWrite the appropriate reply:`,
+        },
+      ],
+      undefined,
+      undefined,
+      { onToken: () => {} }
+    );
+    return res.content.replace(/^["']|["']$/g, '').trim() || 'Hello! Message mil gaya, main thodi der me reply karta hoon.';
+  } catch {
+    return 'Hello! Message mil gaya, main thodi der me reply karta hoon.';
+  }
+}
+
+export async function connectWhatsApp(userId: string): Promise<{ status: ConnState; qrDataUrl: string | null }> {
+  const session = getOrCreateSession(userId);
+  if (session.sock && (session.status === 'connected' || session.status === 'qr' || session.status === 'connecting')) {
+    return { status: session.status, qrDataUrl: session.qrDataUrl };
+  }
+
+  session.status = 'connecting';
+  session.lastError = null;
+  session.qrDataUrl = null;
+
+  const authDir = ensureAuthDir(userId);
+  const { state, saveCreds } = await useMultiFileAuthState(authDir);
+  let version: [number, number, number] = [2, 3000, 1015901307];
+  try {
+    const v = await fetchLatestBaileysVersion();
+    if (v?.version) version = v.version;
+  } catch {
+    // use fallback version
+  }
+
+  const sock = makeWASocket({
+    version,
+    auth: state,
+    logger: silentLogger,
+    printQRInTerminal: false,
+    browser: ['AURA JARVIS', 'Chrome', '126.0.0'],
+    markOnlineOnConnect: false,
+    syncFullHistory: true,
+  });
+  session.sock = sock;
+
+  sock.ev.on('creds.update', saveCreds);
+
+  const saveContacts = (list: any[]) => {
+    const db = getDb();
+    const ins = db.prepare(`
+      INSERT INTO jarvis_whatsapp_contacts (user_id, jid, name, phone, updated_at)
+      VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(user_id, jid) DO UPDATE SET name = COALESCE(NULLIF(excluded.name, ''), name), updated_at = datetime('now')
+    `);
+    for (const c of list || []) {
+      const rawName = String(c?.name || c?.notify || c?.verifiedName || '').trim();
+      const jid = String(c?.id || '');
+      if (rawName && jid) {
+        session.contacts.set(rawName.toLowerCase(), jid);
+        ins.run(userId, jid, rawName, jid.split('@')[0]);
+      }
+    }
+  };
+
+  sock.ev.on('contacts.upsert', (list: any[]) => saveContacts(list));
+  sock.ev.on('contacts.update', (list: any[]) => saveContacts(list));
+
+  const trackChatFlags = (chats: any[]) => {
+    const db = getDb();
+    const upsertProt = db.prepare(`
+      INSERT INTO jarvis_whatsapp_protected_chats (user_id, jid, kind, label, updated_at)
+      VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(user_id, jid) DO UPDATE SET kind = excluded.kind, label = COALESCE(NULLIF(excluded.label, ''), label), updated_at = datetime('now')
+    `);
+    const delProt = db.prepare('DELETE FROM jarvis_whatsapp_protected_chats WHERE user_id = ? AND jid = ? AND kind = ?');
+    const insContact = db.prepare(`
+      INSERT INTO jarvis_whatsapp_contacts (user_id, jid, name, phone, updated_at)
+      VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(user_id, jid) DO UPDATE SET name = COALESCE(NULLIF(excluded.name, ''), name), updated_at = datetime('now')
+    `);
+    for (const ch of chats || []) {
+      const jid = String(ch?.id || '');
+      if (!jid) continue;
+      const chatName = String(ch?.name || ch?.displayName || '').trim();
+      if (chatName && !jid.endsWith('@g.us')) {
+        session.contacts.set(chatName.toLowerCase(), jid);
+        insContact.run(userId, jid, chatName, jid.split('@')[0]);
+      }
+      const label = String(ch?.name || ch?.conversationTimestamp || '');
+      if (ch.archived === true) {
+        session.archivedJids.add(jid);
+        upsertProt.run(userId, jid, 'archived', label);
+      } else if (ch.archived === false) {
+        session.archivedJids.delete(jid);
+        delProt.run(userId, jid, 'archived');
+      }
+      if (ch.isLocked === true || ch.locked === true) {
+        session.lockedJids.add(jid);
+        upsertProt.run(userId, jid, 'locked', label);
+      } else if (ch.isLocked === false || ch.locked === false) {
+        session.lockedJids.delete(jid);
+        delProt.run(userId, jid, 'locked');
+      }
+    }
+  };
+  sock.ev.on('messaging-history.set', (data: any) => {
+    trackChatFlags(data?.chats || []);
+    const db = getDb();
+    const ins = db.prepare(`
+      INSERT INTO jarvis_whatsapp_contacts (user_id, jid, name, phone, updated_at)
+      VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(user_id, jid) DO UPDATE SET name = COALESCE(NULLIF(excluded.name, ''), name), updated_at = datetime('now')
+    `);
+    for (const c of data?.contacts || []) {
+      const rawName = String(c?.name || c?.notify || '').trim();
+      if (rawName && c?.id) {
+        session.contacts.set(rawName.toLowerCase(), c.id);
+        ins.run(userId, String(c.id), rawName, String(c.id).split('@')[0]);
+      }
+    }
+  });
+  sock.ev.on('chats.upsert', (chats: any[]) => trackChatFlags(chats || []));
+  sock.ev.on('chats.update', (chats: any[]) => trackChatFlags(chats || []));
+
+  sock.ev.on('connection.update', async (update: any) => {
+    const { connection, lastDisconnect, qr } = update;
+    if (qr) {
+      session.status = 'qr';
+      try {
+        session.qrDataUrl = await QRCode.toDataURL(qr, { margin: 2, width: 280 });
+      } catch {
+        session.qrDataUrl = null;
+      }
+    }
+    if (connection === 'open') {
+      session.status = 'connected';
+      session.qrDataUrl = null;
+      session.lastError = null;
+      const rawId = sock.user?.id || '';
+      session.phone = rawId ? rawId.split(':')[0].split('@')[0] : null;
+      session.pushName = sock.user?.name || null;
+      writeAudit('jarvis.whatsapp.connected', { userId, details: { phone: session.phone } });
+    }
+    if (connection === 'close') {
+      const code = (lastDisconnect?.error as any)?.output?.statusCode;
+      const loggedOut = code === DisconnectReason.loggedOut;
+      session.sock = null;
+      session.qrDataUrl = null;
+      if (loggedOut) {
+        session.status = 'disconnected';
+        session.phone = null;
+        session.pushName = null;
+        try { fs.rmSync(authDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      } else {
+        session.status = 'disconnected';
+        session.lastError = (lastDisconnect?.error as any)?.message || 'Connection closed';
+        if (!session.reconnecting) {
+          session.reconnecting = true;
+          setTimeout(() => {
+            session.reconnecting = false;
+            if (fs.existsSync(path.join(authDir, 'creds.json'))) {
+              void connectWhatsApp(userId).catch(() => {});
+            }
+          }, 3000);
+        }
+      }
+    }
+  });
+
+  sock.ev.on('messages.upsert', async (evt: any) => {
+    if (evt?.type !== 'notify') return;
+    const db = getDb();
+    for (const msg of evt.messages || []) {
+      const jid = String(msg?.key?.remoteJid || '');
+      const altJid = String(msg?.key?.remoteJidAlt || '');
+      if (!jid || msg?.key?.fromMe) continue;
+      if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
+
+      // STRICT: Never auto-reply to Archived ("अचीवर्स") or Locked ("चैट लॉक") chats (check both JID & LID alias + phone)!
+      const phoneKey = jid.split('@')[0];
+      const pushLower = String(msg?.pushName || '').trim().toLowerCase();
+      const isProtected =
+        session.archivedJids.has(jid) ||
+        session.lockedJids.has(jid) ||
+        (altJid && (session.archivedJids.has(altJid) || session.lockedJids.has(altJid))) ||
+        session.archivedJids.has(`${phoneKey}@s.whatsapp.net`) ||
+        session.lockedJids.has(`${phoneKey}@s.whatsapp.net`) ||
+        (pushLower && (session.archivedJids.has(`name:${pushLower}`) || session.lockedJids.has(`name:${pushLower}`)));
+      if (isProtected) {
+        writeAudit('jarvis.whatsapp.skipped_protected', { userId, resource: phoneKey });
+        continue;
+      }
+
+      const details = extractMessageDetails(msg);
+      const text = details.text;
+      if (!text) continue;
+
+      const waMsgId = String(msg?.key?.id || '');
+      if (waMsgId) {
+        const dup = db.prepare('SELECT id FROM jarvis_whatsapp_inbox WHERE user_id = ? AND wa_msg_id = ?').get(userId, waMsgId);
+        if (dup) continue;
+      }
+
+      const senderPhone = jid.split('@')[0];
+      const senderName = String(msg?.pushName || '').trim() || senderPhone;
+      if (senderName) session.contacts.set(senderName.toLowerCase(), jid);
+
+      // URGENT MESSAGE DETECTION: Ring laptop + phone + notify user's own WhatsApp!
+      if (isUrgentWhatsAppMessage(text)) {
+        const alertId = newId('urg');
+        db.prepare(`
+          INSERT INTO jarvis_urgent_alerts (id, user_id, sender_name, sender_phone, message)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(alertId, userId, senderName, senderPhone, text);
+        writeAudit('jarvis.whatsapp.urgent_alert', { userId, resource: senderPhone, details: { senderName, text: text.slice(0, 120) } });
+
+        // 1. Ring Laptop speakers + Windows balloon notification via Desktop Agent
+        void callDesktopAgent(userId, '/system/urgent-ring', {
+          method: 'POST',
+          body: { sender: senderName, message: text },
+          timeoutMs: 4000,
+        }).catch(() => {});
+
+        // 2. Send high-priority alert to the user's OWN WhatsApp so their phone rings even away from PC
+        const ownRaw = session.sock?.user?.id || '';
+        const ownPhone = ownRaw ? ownRaw.split(':')[0].split('@')[0] : '';
+        if (ownPhone && session.sock && session.status === 'connected') {
+          const selfJid = `${ownPhone}@s.whatsapp.net`;
+          if (selfJid !== jid) {
+            void session.sock.sendMessage(selfJid, {
+              text: `🚨 *URGENT WHATSAPP ALERT* 🚨\n*From:* ${senderName} (+${senderPhone})\n*Message:* "${text}"\n\nPlease reply or call immediately!`,
+            }).catch(() => {});
+          }
+        }
+      }
+
+      const suggestedReply = isUrgentWhatsAppMessage(text)
+        ? `Maine aapka urgent message turant Himesh tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
+        : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext);
+      const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
+      const autoReply = Boolean(settings?.whatsapp_auto_reply);
+
+      const id = newId('wa');
+      if (autoReply && session.sock && session.status === 'connected') {
+        try {
+          await session.sock.sendMessage(jid, { text: suggestedReply });
+          db.prepare(`
+            INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, final_reply, status, replied_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto_sent', datetime('now'))
+          `).run(id, userId, waMsgId, jid, senderName, senderPhone, text, suggestedReply, suggestedReply);
+          writeAudit('jarvis.whatsapp.auto_replied', { userId, resource: senderPhone, details: { senderName } });
+        } catch (err: any) {
+          db.prepare(`
+            INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, status, error)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?)
+          `).run(id, userId, waMsgId, jid, senderName, senderPhone, text, suggestedReply, err?.message || 'Auto-send failed');
+        }
+      } else {
+        db.prepare(`
+          INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval')
+        `).run(id, userId, waMsgId, jid, senderName, senderPhone, text, suggestedReply);
+      }
+    }
+  });
+
+  return { status: session.status, qrDataUrl: session.qrDataUrl };
+}
+
+export async function disconnectWhatsApp(userId: string, logout = false): Promise<void> {
+  const session = sessions.get(userId);
+  if (session?.sock) {
+    try {
+      if (logout) await session.sock.logout();
+      else session.sock.end(undefined);
+    } catch { /* ignore */ }
+  }
+  if (session) {
+    session.sock = null;
+    session.status = 'disconnected';
+    session.qrDataUrl = null;
+    if (logout) {
+      session.phone = null;
+      session.pushName = null;
+    }
+  }
+  if (logout) {
+    try { fs.rmSync(ensureAuthDir(userId), { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+export function getWhatsAppStatus(userId: string) {
+  const db = getDb();
+  const s = getOrCreateSession(userId);
+  const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
+  const pendingCount = (db.prepare("SELECT COUNT(*) AS c FROM jarvis_whatsapp_inbox WHERE user_id = ? AND status = 'pending_approval'").get(userId) as { c: number }).c;
+  return {
+    status: s.status,
+    qrDataUrl: s.qrDataUrl,
+    phone: s.phone,
+    pushName: s.pushName,
+    lastError: s.lastError,
+    autoReply: Boolean(settings?.whatsapp_auto_reply),
+    pendingCount,
+  };
+}
+
+export function listWhatsAppInbox(userId: string) {
+  return getDb()
+    .prepare('SELECT * FROM jarvis_whatsapp_inbox WHERE user_id = ? ORDER BY created_at DESC LIMIT 40')
+    .all(userId);
+}
+
+export async function approveAndSendWhatsAppReply(userId: string, inboxId: string, customReply?: string) {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM jarvis_whatsapp_inbox WHERE id = ? AND user_id = ?').get(inboxId, userId) as any;
+  if (!row) throw new Error('Inbox item not found.');
+  const session = sessions.get(userId);
+  if (!session?.sock || session.status !== 'connected') {
+    throw new Error('WhatsApp is not connected. Scan the QR code in the WhatsApp tab first.');
+  }
+  const textToSend = (customReply ?? row.suggested_reply ?? '').trim();
+  if (!textToSend) throw new Error('Reply message cannot be empty.');
+  await session.sock.sendMessage(row.sender_jid, { text: textToSend });
+  db.prepare("UPDATE jarvis_whatsapp_inbox SET final_reply = ?, status = 'sent', error = '', replied_at = datetime('now') WHERE id = ?").run(textToSend, inboxId);
+  writeAudit('jarvis.whatsapp.reply_sent', { userId, resource: row.sender_phone, details: { inboxId } });
+  return db.prepare('SELECT * FROM jarvis_whatsapp_inbox WHERE id = ?').get(inboxId);
+}
+
+export function skipWhatsAppReply(userId: string, inboxId: string) {
+  const db = getDb();
+  const r = db.prepare("UPDATE jarvis_whatsapp_inbox SET status = 'skipped', replied_at = datetime('now') WHERE id = ? AND user_id = ?").run(inboxId, userId);
+  if (r.changes === 0) throw new Error('Inbox item not found.');
+  return db.prepare('SELECT * FROM jarvis_whatsapp_inbox WHERE id = ?').get(inboxId);
+}
+
+export function listProtectedChats(userId: string) {
+  return getDb()
+    .prepare('SELECT jid, kind, label, updated_at FROM jarvis_whatsapp_protected_chats WHERE user_id = ? ORDER BY updated_at DESC')
+    .all(userId);
+}
+
+export function addProtectedChat(userId: string, target: string, kind: 'archived' | 'locked' = 'locked') {
+  const clean = target.trim();
+  if (!clean) throw new Error('Phone number or contact name required.');
+  const digits = clean.replace(/[^\d]/g, '');
+  const jid = clean.includes('@')
+    ? clean
+    : digits.length >= 10
+      ? `${digits.length === 10 ? `91${digits}` : digits}@s.whatsapp.net`
+      : `name:${clean.toLowerCase()}`;
+  getDb()
+    .prepare(`
+      INSERT INTO jarvis_whatsapp_protected_chats (user_id, jid, kind, label, updated_at)
+      VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(user_id, jid) DO UPDATE SET kind = excluded.kind, label = excluded.label, updated_at = datetime('now')
+    `)
+    .run(userId, jid, kind, clean);
+  const s = getOrCreateSession(userId);
+  if (kind === 'locked') s.lockedJids.add(jid);
+  else s.archivedJids.add(jid);
+  return listProtectedChats(userId);
+}
+
+export function removeProtectedChat(userId: string, jid: string) {
+  getDb().prepare('DELETE FROM jarvis_whatsapp_protected_chats WHERE user_id = ? AND jid = ?').run(userId, jid);
+  const s = getOrCreateSession(userId);
+  s.archivedJids.delete(jid);
+  s.lockedJids.delete(jid);
+  return listProtectedChats(userId);
+}
+
+export function listUrgentAlerts(userId: string) {
+  return getDb()
+    .prepare('SELECT * FROM jarvis_urgent_alerts WHERE user_id = ? AND acknowledged = 0 ORDER BY created_at DESC LIMIT 10')
+    .all(userId);
+}
+
+export function ackUrgentAlert(userId: string, id?: string) {
+  const db = getDb();
+  if (id) {
+    db.prepare('UPDATE jarvis_urgent_alerts SET acknowledged = 1 WHERE id = ? AND user_id = ?').run(id, userId);
+  } else {
+    db.prepare('UPDATE jarvis_urgent_alerts SET acknowledged = 1 WHERE user_id = ?').run(userId);
+  }
+  return listUrgentAlerts(userId);
+}
+
+export function setWhatsAppAutoReply(userId: string, enabled: boolean) {
+  const db = getDb();
+  db.prepare('INSERT OR IGNORE INTO jarvis_settings (user_id) VALUES (?)').run(userId);
+  db.prepare("UPDATE jarvis_settings SET whatsapp_auto_reply = ?, updated_at = datetime('now') WHERE user_id = ?").run(enabled ? 1 : 0, userId);
+  writeAudit('jarvis.whatsapp.auto_reply_toggled', { userId, details: { enabled } });
+  return enabled;
+}
+
+function scoreContactMatch(query: string, candidateName: string): number {
+  const cleanQuery = query
+    .toLowerCase()
+    .replace(/\b(sister|behan|behen|bhaiya|bhaiyaa|bhai|bro|ji|sir|mam|ma'am|madam|chacha|tau|mama|nana|dada)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || query.toLowerCase().trim();
+  const cand = candidateName.toLowerCase().trim();
+  if (!cand || !cleanQuery) return 0;
+  if (cand === cleanQuery) return 100;
+  if (cand.includes(cleanQuery)) return 85;
+  if (cleanQuery.includes(cand) && cand.length >= 3) return 80;
+  const tokens = cleanQuery.split(/\s+/).filter((t) => t.length >= 3);
+  for (const t of tokens) {
+    if (cand.includes(t)) return 75;
+    const prefix = t.slice(0, Math.max(3, t.length - 1));
+    if (cand.includes(prefix)) return 55;
+  }
+  return 0;
+}
+
+export async function sendDirectWhatsAppViaBaileys(userId: string, recipient: string, message: string): Promise<{ sent: boolean; target?: string; matchedName?: string }> {
+  const session = sessions.get(userId);
+  if (!session?.sock || session.status !== 'connected') return { sent: false };
+
+  const rawDigits = recipient.replace(/[^\d]/g, '');
+  const cleanDigits = rawDigits.length === 11 && rawDigits.startsWith('0') ? rawDigits.slice(1) : rawDigits;
+  let targetJid = '';
+  let matchedName = recipient;
+
+  if (/^\+?[\d\s()-]{8,20}$/.test(recipient) && cleanDigits.length >= 10 && cleanDigits.length <= 15) {
+    const phone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+    targetJid = `${phone}@s.whatsapp.net`;
+  } else {
+    const candidates: Array<{ name: string; jid: string }> = [];
+    for (const [name, jid] of session.contacts.entries()) {
+      candidates.push({ name, jid });
+    }
+    const db = getDb();
+    const savedContacts = db.prepare('SELECT name, jid FROM jarvis_whatsapp_contacts WHERE user_id = ?').all(userId) as Array<{ name: string; jid: string }>;
+    for (const c of savedContacts) candidates.push(c);
+    const inboxSenders = db.prepare('SELECT DISTINCT sender_name AS name, sender_jid AS jid FROM jarvis_whatsapp_inbox WHERE user_id = ?').all(userId) as Array<{ name: string; jid: string }>;
+    for (const s of inboxSenders) candidates.push(s);
+
+    let bestScore = 0;
+    for (const c of candidates) {
+      const sc = scoreContactMatch(recipient, c.name);
+      if (sc > bestScore) {
+        bestScore = sc;
+        targetJid = c.jid;
+        matchedName = c.name;
+      }
+    }
+  }
+
+  if (!targetJid) return { sent: false };
+  await session.sock.sendMessage(targetJid, { text: message });
+  writeAudit('jarvis.whatsapp.sent_live', { userId, resource: targetJid, details: { recipient, matchedName } });
+  return { sent: true, target: targetJid, matchedName };
+}
+
+export function initSavedWhatsAppSessions() {
+  try {
+    if (!fs.existsSync(AUTH_BASE_DIR)) return;
+    const db = getDb();
+    const users = db.prepare('SELECT id FROM users').all() as Array<{ id: string }>;
+    for (const u of users) {
+      const safe = u.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+      if (fs.existsSync(path.join(AUTH_BASE_DIR, safe, 'creds.json'))) {
+        void connectWhatsApp(u.id).catch(() => {});
+      }
+    }
+  } catch { /* ignore */ }
+}

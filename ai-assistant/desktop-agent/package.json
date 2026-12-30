@@ -1,0 +1,10 @@
+{
+  "name": "aura-jarvis-desktop-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Restricted loopback-only local Desktop Agent for AURA AI JARVIS Mode (zero external dependencies)",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

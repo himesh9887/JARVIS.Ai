@@ -1,0 +1,52 @@
+{
+    "name": "ZARA — Personal AI Agent",
+    "short_name": "ZARA AI",
+    "description": "Personal AI Agent for voice, chat, and full laptop control — installable on mobile and desktop.",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#090b10",
+    "theme_color": "#22d3ee",
+    "orientation": "any",
+    "categories": ["productivity", "utilities"],
+    "shortcuts": [
+        {
+            "name": "Command Center",
+            "short_name": "Command",
+            "url": "/#command",
+            "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+        },
+        {
+            "name": "Laptop Control",
+            "short_name": "Control",
+            "url": "/#control",
+            "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+        }
+    ],
+    "icons": [
+        {
+            "src": "/icons/icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "/icons/icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "/icons/icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "/icons/icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

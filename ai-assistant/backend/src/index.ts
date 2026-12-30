@@ -1,0 +1,73 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import rateLimit from 'express-rate-limit';
+import { env } from './config/env.js';
+import { getDb } from './database/db.js';
+import { attachSession } from './middleware/auth.js';
+import { authRouter } from './routes/auth.js';
+import { chatRouter, sharedRouter } from './routes/chat.js';
+import { workspaceRouter } from './routes/workspace.js';
+import { personalRouter } from './routes/personal.js';
+import { adminRouter } from './routes/admin.js';
+import { voiceRouter } from './routes/voice.js';
+import { jarvisRouter } from './routes/jarvis.js';
+import { initSavedWhatsAppSessions } from './services/jarvis/whatsappBridge.js';
+
+export function createApp() {
+  getDb(); // Initialize schema + seeds on boot
+
+  const app = express();
+  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  app.use(cors({ origin: env.corsOrigin.split(',').map((o) => o.trim()), credentials: true }));
+  app.use(express.json({ limit: '2mb' }));
+  app.use(cookieParser());
+  app.use(attachSession);
+
+  // Rate limiting
+  app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false }));
+  app.use('/api/', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }));
+
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok', service: 'aura-ai-backend', env: env.nodeEnv });
+  });
+
+  app.use('/api/shared', sharedRouter);
+  app.use('/api/auth', authRouter);
+  app.use('/api/chat', chatRouter);
+  app.use('/api', workspaceRouter);
+  app.use('/api', personalRouter);
+  app.use('/api/admin', adminRouter);
+  app.use('/api/voice', voiceRouter);
+  app.use('/api/jarvis', jarvisRouter);
+
+  // Serve built frontend in production (single-server cloud/Google deploy ready)
+  const __dir = path.dirname(fileURLToPath(import.meta.url));
+  const distDir = path.resolve(__dir, '../../frontend/dist');
+  if (env.nodeEnv === 'production' && fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api\/).*/, (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  // Global error handler (never leaks stack traces in prod)
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = err?.status || (err?.message?.includes('not supported') ? 400 : 500);
+    res.status(status).json({ error: err?.message || 'Internal server error' });
+  });
+
+  return app;
+}
+
+if (process.argv[1] && process.argv[1].endsWith('index.js') || process.argv[1]?.endsWith('index.ts')) {
+  const app = createApp();
+  app.listen(env.port, () => {
+    console.log(`[AURA AI Backend] Listening on http://127.0.0.1:${env.port}`);
+    initSavedWhatsAppSessions();
+  });
+}

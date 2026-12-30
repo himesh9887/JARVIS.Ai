@@ -1,0 +1,1 @@
+# ZARA - Personal AI Assistant

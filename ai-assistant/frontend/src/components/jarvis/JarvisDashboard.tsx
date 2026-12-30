@@ -1,0 +1,1008 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Mic, MicOff, Volume2, Square, Send, OctagonX, ShieldAlert, CheckCircle2, AlertCircle,
+  Activity, Eye, Workflow, Home, Lock, Users, Radio, Monitor, MessageSquare,
+  Volume1, VolumeX, Play, Sun, Moon, Camera, LockKeyhole, Sparkles, Brain,
+  Copy, Globe, Code2, Cpu, Smile, Youtube, MessageCircle, Link2,
+} from 'lucide-react';
+import { api, previewVoice, synthesizeTts } from '../../services/api';
+import { speakWithBrowserVoice, type VoiceGenderFilter } from '../../utils/browserVoice';
+import MarkdownBlock from '../MarkdownBlock';
+import JarvisVisualizer from './JarvisVisualizer';
+import JarvisSystemPanel from './JarvisSystemPanel';
+import JarvisWhatsAppPanel from './JarvisWhatsAppPanel';
+import JarvisConnectionsPanel from './JarvisConnectionsPanel';
+import { JarvisAutomationPanel, JarvisScreenPanel, JarvisSecurityPanel, JarvisSmartHomePanel, type GlobalScreenCtrl } from './JarvisExtraPanels';
+import type {
+  AppView, JarvisAgentInfo, JarvisDesktopPermissions, JarvisPhase, JarvisRun, JarvisSettings, SystemMetrics, VoiceOption,
+} from '../../types';
+
+type JarvisTab = 'command' | 'whatsapp' | 'connections' | 'team' | 'control' | 'screen' | 'automation' | 'smarthome' | 'security';
+
+interface ChatEntry {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  at: string;
+  run?: JarvisRun;
+}
+
+const DEFAULT_PERMS: JarvisDesktopPermissions = {
+  openApps: false, fileRead: false, fileWrite: false, screenCapture: false, windowManagement: false, openUrls: false, devTasks: false,
+};
+
+const QUICK_ACTIONS = [
+  { label: 'Friendly Chat', desc: 'Casual dost jaise baat', prompt: 'Hey! Kaise ho? Thoda casual baat karte hain', Icon: Smile, color: 'text-emerald-300 border-emerald-500/25 bg-emerald-500/10' },
+  { label: 'Web Research', desc: 'Latest live news', prompt: 'Google par latest AI news search karo', Icon: Globe, color: 'text-sky-300 border-sky-500/25 bg-sky-500/10' },
+  { label: 'System Status', desc: 'CPU, RAM & Battery', prompt: 'Check my CPU, RAM, disk and battery status', Icon: Cpu, color: 'text-cyan-300 border-cyan-500/25 bg-cyan-500/10' },
+  { label: 'Coding Help', desc: 'Debug & write code', prompt: 'Explain async/await in Python with a short example', Icon: Code2, color: 'text-indigo-300 border-indigo-500/25 bg-indigo-500/10' },
+  { label: 'Open YouTube', desc: 'Launch in browser', prompt: 'open youtube', Icon: Youtube, color: 'text-rose-300 border-rose-500/25 bg-rose-500/10' },
+  { label: 'Open WhatsApp', desc: 'Launch desktop app', prompt: 'open whatsapp', Icon: MessageCircle, color: 'text-green-300 border-green-500/25 bg-green-500/10' },
+];
+
+export default function JarvisDashboard({
+  userName,
+  providerId,
+  modelName,
+  initialCommand,
+  onConsumeInitialCommand,
+  globalWakeEnabled,
+  onGlobalWakeChange,
+  onNavigate,
+  onPlayMedia,
+  onStopMedia,
+  onListeningChange,
+  screenCtrl,
+}: {
+  userName?: string;
+  providerId?: string;
+  modelName?: string;
+  initialCommand?: string;
+  onConsumeInitialCommand?: () => void;
+  globalWakeEnabled: boolean;
+  onGlobalWakeChange: (enabled: boolean, wakeWord: string) => void;
+  onNavigate?: (view: AppView) => void;
+  onPlayMedia?: (media: { videoId: string; title: string; channel: string; url: string; embedUrl: string; showVideo?: boolean }) => void;
+  onStopMedia?: () => void;
+  onListeningChange?: (listening: boolean) => void;
+  screenCtrl: GlobalScreenCtrl;
+}) {
+  const firstName = (userName || 'Boss').split(' ')[0];
+  const [tab, setTab] = useState<JarvisTab>('command');
+  const [phase, setPhase] = useState<JarvisPhase>('standby');
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [status, setStatus] = useState<any>(null);
+  const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
+  const [settings, setSettings] = useState<JarvisSettings | null>(null);
+  const [agents, setAgents] = useState<JarvisAgentInfo[]>([]);
+  const [runs, setRuns] = useState<JarvisRun[]>([]);
+  const [memoryCount, setMemoryCount] = useState(0);
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [waPending, setWaPending] = useState(0);
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [chat, setChat] = useState<ChatEntry[]>([
+    {
+      id: 'welcome',
+      role: 'assistant',
+      at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      content: `Hey ${firstName}! Main **J.A.R.V.I.S.** hoon — normal dost jaise baat karo, coding/research pucho, ya laptop ke apps open karwao. Batao aaj kya karna hai?`,
+    },
+  ]);
+
+  const [input, setInput] = useState('');
+  const [partialText, setPartialText] = useState('');
+  const [notice, setNotice] = useState('');
+  const [continuousVoice, setContinuousVoice] = useState(false);
+  const [lang, setLang] = useState<'en' | 'hi' | 'hinglish'>('hinglish');
+  const [responseStyle, setResponseStyle] = useState<'concise' | 'balanced' | 'detailed'>('balanced');
+  const [voiceId, setVoiceId] = useState('en-IN-NeerjaNeural');
+  const [voiceGender, setVoiceGender] = useState<VoiceGenderFilter>('all');
+  const [voiceSpeed, setVoiceSpeed] = useState(1.0);
+  const [voiceStatusMsg, setVoiceStatusMsg] = useState('');
+  const [wakeWord, setWakeWord] = useState('Hey Jarvis');
+
+  const recRef = useRef<any>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const urlRef = useRef<string | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const contRef = useRef(false);
+  const chatRef = useRef<ChatEntry[]>([]);
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => { contRef.current = continuousVoice; }, [continuousVoice]);
+  useEffect(() => { chatRef.current = chat; }, [chat]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chat, partialText]);
+
+  async function loadAll() {
+    const [st, se, ag, ru, met, mem, vList] = await Promise.all([
+      api.jarvisStatus().catch(() => null),
+      api.jarvisSettings().catch(() => null),
+      api.jarvisAgents().catch(() => ({ agents: [] })),
+      api.jarvisRuns().catch(() => ({ runs: [] })),
+      api.jarvisMetrics().catch(() => null),
+      api.memories().catch(() => ({ memories: [] })),
+      api.voiceVoices().catch(() => ({ voices: [] })),
+    ]);
+    setStatus(st);
+    if (met?.metrics) setMetrics(met.metrics);
+    setMemoryCount(mem.memories?.length || 0);
+    setVoices(vList.voices || []);
+    if (se?.settings) {
+      setSettings(se.settings);
+      setLang(se.settings.language || 'hinglish');
+      setResponseStyle(se.settings.response_style || 'balanced');
+      setContinuousVoice(Boolean(se.settings.continuous_voice));
+      setVoiceId(se.settings.voice_id || 'en-IN-NeerjaNeural');
+      setVoiceSpeed(se.settings.voice_speed || 1.0);
+      setWakeWord(se.settings.wake_word || 'Hey Jarvis');
+    }
+    setAgents(ag.agents || []);
+    const fetchedRuns: JarvisRun[] = ru.runs || [];
+    setRuns(fetchedRuns);
+    // Restore recent completed JARVIS conversation on initial load so nothing vanishes on refresh
+    setChat((prev) => {
+      if (prev.length > 1) return prev;
+      const recent = fetchedRuns
+        .filter((r) => r.status === 'completed' && r.result)
+        .slice(0, 5)
+        .reverse();
+      if (recent.length === 0) return prev;
+      const restored: ChatEntry[] = [];
+      for (const r of recent) {
+        restored.push({ id: `u_${r.id}`, role: 'user', content: r.prompt, at: r.started_at?.slice(11, 16) || '' });
+        restored.push({ id: r.id, role: 'assistant', content: r.result, at: r.ended_at?.slice(11, 16) || '', run: r });
+      }
+      return [...prev, ...restored];
+    });
+  }
+
+  useEffect(() => {
+    loadAll();
+    const timer = setInterval(() => {
+      api.jarvisMetrics().then((m) => m?.metrics && setMetrics(m.metrics)).catch(() => {});
+      api.jarvisWhatsappStatus().then((w) => setWaPending(w.pendingCount || 0)).catch(() => {});
+    }, 10000);
+    return () => {
+      clearInterval(timer);
+      stopAllLocal();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialCommand && initialCommand.trim()) {
+      const cmd = initialCommand.trim();
+      onConsumeInitialCommand?.();
+      void executeCommand(cmd, true);
+    }
+  }, [initialCommand]);
+
+  function stopMicMeter() {
+    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    setAudioLevel(0);
+  }
+
+  async function startMicMeter() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      const ctx = new AudioContext();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      src.connect(analyser);
+      const buf = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!micStreamRef.current) { ctx.close().catch(() => {}); return; }
+        analyser.getByteFrequencyData(buf);
+        const avg = buf.reduce((a, b) => a + b, 0) / (buf.length * 255);
+        setAudioLevel(avg);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch { /* ignore if mic declined */ }
+  }
+
+  function stopPlayback() {
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current.currentTime = 0; }
+    if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  }
+
+  function killRecognition() {
+    if (recRef.current) {
+      const old = recRef.current;
+      old.onstart = null;
+      old.onsoundstart = null;
+      old.onspeechstart = null;
+      old.onspeechend = null;
+      old.onresult = null;
+      old.onerror = null;
+      old.onend = null;
+      try { old.abort(); } catch { /* ignore */ }
+      recRef.current = null;
+    }
+    stopMicMeter();
+    setAudioLevel(0);
+    setPartialText('');
+    onListeningChange?.(false);
+  }
+
+  function stopAllLocal() {
+    contRef.current = false;
+    killRecognition();
+    stopPlayback();
+  }
+
+  async function handleEmergencyStop() {
+    setContinuousVoice(false);
+    stopAllLocal();
+    const res = await api.jarvisEmergencyStop().catch(() => null);
+    setPhase('stopped');
+    onGlobalWakeChange(false, wakeWord);
+    setNotice(`Emergency Stop active (${res?.abortedRuns || 0} run(s) stopped, desktop permissions reset to OFF).`);
+    loadAll();
+  }
+
+  async function speakText(raw: string) {
+    const clean = raw.replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+    if (!clean) { setPhase('standby'); return; }
+    setPhase('speaking');
+    stopPlayback();
+    const ctrl = new AbortController();
+    ttsAbortRef.current = ctrl;
+
+    const after = () => {
+      if (contRef.current) startListening();
+      else setPhase('standby');
+    };
+
+    try {
+      const r = await synthesizeTts({ text: clean, voiceId: voiceId || 'en-IN-NeerjaNeural', speed: voiceSpeed }, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      const url = URL.createObjectURL(r.blob);
+      urlRef.current = url;
+      const el = audioRef.current || new Audio();
+      audioRef.current = el;
+      el.src = url;
+      el.onended = () => { URL.revokeObjectURL(url); urlRef.current = null; after(); };
+      el.onerror = () => after();
+      await el.play();
+    } catch {
+      if (ctrl.signal.aborted) return;
+      speakWithBrowserVoice({ text: clean, lang, rate: voiceSpeed, onEnd: after, onError: after });
+    }
+  }
+
+  async function runTrial(testLang: 'hi' | 'en') {
+    setVoiceStatusMsg(`Testing ${testLang.toUpperCase()}...`);
+    try {
+      const r = await previewVoice({ voiceId: voiceId || 'en-IN-NeerjaNeural', language: testLang });
+      const url = URL.createObjectURL(r.blob);
+      const a = audioRef.current || new Audio();
+      audioRef.current = a;
+      a.src = url;
+      a.onended = () => URL.revokeObjectURL(url);
+      await a.play();
+      setVoiceStatusMsg(`Playing ${r.voiceId.replace('Neural', '')}`);
+    } catch {
+      const sample = testLang === 'hi' ? 'नमस्ते बॉस! मैं ज़ारा हूँ।' : 'Hey boss! I am ZARA.';
+      speakWithBrowserVoice({ text: sample, lang: testLang, rate: voiceSpeed });
+      setVoiceStatusMsg('Browser fallback');
+    }
+    setTimeout(() => setVoiceStatusMsg(''), 3000);
+  }
+
+  async function executeCommand(textOverride?: string, speakReply = true, agentId?: string) {
+    const text = (textOverride ?? input).trim();
+    if (!text) return;
+    if (!textOverride) setInput('');
+    setNotice('');
+    stopPlayback();
+
+    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    // Hands-free voice confirmation for pending Approve / Cancel cards (e.g. shutdown / file delete)
+    const pendingConfirm = [...chatRef.current].reverse().find((m) => m.run?.status === 'awaiting_confirmation')?.run;
+    if (pendingConfirm && speakReply) {
+      const low = text.toLowerCase();
+      if (/^(yes|yeah|yep|haan|ha|han|ok|okay|approve|confirm|kar\s*de|kr\s*de|kar\s*do|theek\s*hai|thik\s*hai)[.!?]*$/i.test(low)) {
+        setChat((prev) => [...prev, { id: `u_${Date.now()}`, role: 'user', content: text, at: now }]);
+        await handleConfirm(pendingConfirm.id, true);
+        return;
+      }
+      if (/^(no|nope|nahi|na|cancel|mat\s*kar|mat\s*kr|ruk|stop)[.!?]*$/i.test(low)) {
+        setChat((prev) => [...prev, { id: `u_${Date.now()}`, role: 'user', content: text, at: now }]);
+        await handleConfirm(pendingConfirm.id, false);
+        return;
+      }
+    }
+
+    setChat((prev) => [...prev, { id: `u_${Date.now()}`, role: 'user', content: text, at: now }]);
+    setPhase('processing');
+
+    try {
+      const match = await api.jarvisVoiceMatchWorkflow(text);
+      if (match?.matched) {
+        const wfRes = await api.jarvisRunWorkflow(match.matched.id);
+        const reply = `Workflow **"${match.matched.name}"** finished with status: \`${wfRes.result.status}\`.`;
+        setChat((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', content: reply, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }]);
+        loadAll();
+        if (speakReply) await speakText(`Completed workflow ${match.matched.name}.`);
+        else setPhase('standby');
+        return;
+      }
+    } catch { /* continue */ }
+
+    try {
+      const res = await api.jarvisOrchestrate({ prompt: text, providerId, modelName, language: lang, responseStyle, agentId });
+      const run: JarvisRun = res.run;
+      setChat((prev) => [...prev, {
+        id: run.id,
+        role: 'assistant',
+        content: run.result || 'Done.',
+        at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        run,
+      }]);
+      loadAll();
+
+      // Execute real client-side browser action (separate tab OR background YouTube player!)
+      const action = run.client_action;
+      if (action?.type === 'open_tab' && action.url) {
+        const opened = window.open(action.url, '_blank', 'noopener,noreferrer');
+        if (!opened) {
+          setNotice(`Popup blocked — click the "${action.label || 'link'}" inside chat or allow popups for localhost:5173.`);
+        }
+      } else if (action?.type === 'play_youtube' && action.videoId && action.embedUrl) {
+        onPlayMedia?.({
+          videoId: action.videoId,
+          title: action.title || 'YouTube Audio',
+          channel: action.channel || 'YouTube',
+          url: action.url || `https://www.youtube.com/watch?v=${action.videoId}`,
+          embedUrl: action.embedUrl,
+          showVideo: Boolean(action.showVideo),
+        });
+        // Speak short crisp confirmation without talking over the song
+        if (speakReply) await speakText(`Playing ${action.title || 'your song'} in the background.`);
+        return;
+      } else if (action?.type === 'stop_youtube') {
+        onStopMedia?.();
+      } else if (action?.type === 'start_screen_share') {
+        void screenCtrl.startLiveShare(Boolean(action.autoReturn));
+      } else if (action?.type === 'stop_screen_share') {
+        screenCtrl.stopScreenShare();
+      }
+
+      if (run.status === 'awaiting_confirmation') {
+        setPhase('confirm');
+        if (speakReply) await speakText(run.confirmation_payload?.reason || 'Confirmation required.');
+      } else if (run.status === 'blocked') {
+        setPhase('stopped');
+        if (speakReply) await speakText(run.result);
+      } else if (speakReply) {
+        await speakText(run.result);
+      } else {
+        setPhase('standby');
+      }
+    } catch (e: any) {
+      setChat((prev) => [...prev, {
+        id: `err_${Date.now()}`,
+        role: 'assistant',
+        content: `⚠️ ${e?.message || 'Command failed.'}`,
+        at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      }]);
+      setPhase('standby');
+    }
+  }
+
+  async function handleConfirm(runId: string, approve: boolean) {
+    setPhase('processing');
+    try {
+      const res = await api.jarvisConfirmRun(runId, approve);
+      const run: JarvisRun = res.run;
+      setChat((prev) => prev.map((c) => (c.id === runId ? { ...c, content: run.result, run } : c)));
+      loadAll();
+      if (approve && run.result) await speakText(run.result);
+      else setPhase('standby');
+    } catch (e: any) {
+      setNotice(e.message);
+      setPhase('standby');
+    }
+  }
+
+  function startListening() {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      setNotice('Voice input requires Chrome or Edge browser with microphone permission.');
+      return;
+    }
+    killRecognition();
+    stopPlayback();
+    setNotice('');
+    onListeningChange?.(true);
+
+    const rec = new SR();
+    rec.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+    recRef.current = rec;
+    let finalStr = '';
+    let latestTranscript = '';
+    let errorCode = '';
+
+    rec.onstart = () => {
+      setPhase('listening');
+      setAudioLevel(0.25);
+    };
+    rec.onsoundstart = () => setAudioLevel(0.5);
+    rec.onspeechstart = () => setAudioLevel(0.85);
+    rec.onspeechend = () => setAudioLevel(0.25);
+    rec.onresult = (e: any) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const piece = String(e.results[i]?.[0]?.transcript || '');
+        if (e.results[i].isFinal) finalStr += `${piece} `;
+        else interim += piece;
+      }
+      latestTranscript = `${finalStr}${interim}`.replace(/\s+/g, ' ').trim();
+      setPartialText(latestTranscript);
+      setAudioLevel(0.75);
+    };
+    rec.onerror = (e: any) => {
+      errorCode = String(e?.error || '');
+      setAudioLevel(0);
+      if (errorCode === 'not-allowed' || errorCode === 'service-not-allowed') {
+        setContinuousVoice(false);
+        contRef.current = false;
+        onListeningChange?.(false);
+        setNotice('Microphone permission blocked — browser address bar me Mic allow karein.');
+        setPhase('standby');
+      } else if (errorCode !== 'no-speech' && errorCode !== 'aborted') {
+        onListeningChange?.(false);
+        setNotice(`Microphone: ${errorCode}`);
+        setPhase('standby');
+      }
+    };
+    rec.onend = () => {
+      if (recRef.current === rec) recRef.current = null;
+      setAudioLevel(0);
+      setPartialText('');
+      const spoken = (finalStr.trim() || latestTranscript).trim();
+      if (spoken) {
+        onListeningChange?.(false);
+        void executeCommand(spoken, true);
+      } else if (contRef.current && (errorCode === '' || errorCode === 'no-speech')) {
+        setTimeout(() => {
+          if (contRef.current) startListening();
+          else {
+            onListeningChange?.(false);
+            setPhase('standby');
+          }
+        }, 350);
+      } else {
+        onListeningChange?.(false);
+        setPhase('standby');
+      }
+    };
+    try {
+      rec.start();
+    } catch {
+      onListeningChange?.(false);
+      setAudioLevel(0);
+      setPhase('standby');
+    }
+  }
+
+  function toggleHandsFree() {
+    const next = !continuousVoice;
+    setContinuousVoice(next);
+    contRef.current = next;
+    void saveSettings({ continuous_voice: next });
+    if (next) {
+      startListening();
+    } else {
+      killRecognition();
+      if (phase === 'listening') setPhase('standby');
+    }
+  }
+
+  function onOrbClick() {
+    if (phase === 'speaking') { stopPlayback(); startListening(); }
+    else if (phase === 'listening' || phase === 'processing') { stopAllLocal(); setPhase('standby'); }
+    else startListening();
+  }
+
+  async function saveSettings(patch: Record<string, unknown>) {
+    try {
+      const r = await api.jarvisUpdateSettings(patch);
+      setSettings(r.settings);
+      if (patch.wake_word !== undefined || patch.wake_word_enabled !== undefined) {
+        onGlobalWakeChange(Boolean(r.settings.wake_word_enabled), r.settings.wake_word);
+      }
+    } catch (e: any) { setNotice(e.message); }
+  }
+
+  async function runQuickControl(action: 'volume_up' | 'volume_down' | 'mute' | 'play_pause' | 'brightness_up' | 'brightness_down' | 'lock_screen' | 'screenshot') {
+    setNotice('');
+    if (action === 'screenshot') { setTab('screen'); return; }
+    try {
+      const r: any = await api.jarvisQuickControl(action);
+      setNotice(r?.message || `Done: ${action.replace('_', ' ')}`);
+    } catch (e: any) {
+      setNotice(`${e.message}`);
+    }
+  }
+
+  async function openHistoryRun(runId: string) {
+    try {
+      const full = await api.jarvisGetRun(runId);
+      const r: JarvisRun = full.run;
+      setTab('command');
+      setChat((prev) => {
+        if (prev.some((m) => m.id === r.id)) return prev;
+        return [
+          ...prev,
+          { id: `u_${r.id}`, role: 'user', content: r.prompt, at: r.started_at?.slice(11, 16) || '' },
+          { id: r.id, role: 'assistant', content: r.result || 'Done.', at: r.ended_at?.slice(11, 16) || '', run: r },
+        ];
+      });
+    } catch { /* ignore */ }
+  }
+
+  const activeVoiceLabel = (voices.find((v) => v.voice_id === voiceId)?.name || 'Neerja — Indian English / Hinglish').split('—')[0].trim();
+
+  const tabs: Array<{ id: JarvisTab; label: string; Icon: any; badge?: string }> = [
+    { id: 'command', label: 'Command', Icon: MessageSquare },
+    { id: 'whatsapp', label: 'WhatsApp', Icon: MessageCircle, badge: waPending > 0 ? String(waPending) : undefined },
+    { id: 'connections', label: 'Connections', Icon: Link2 },
+    { id: 'team', label: 'AI Team', Icon: Users, badge: String(agents.length || 13) },
+    { id: 'control', label: 'Laptop', Icon: Monitor },
+    { id: 'screen', label: 'Screen Watch', Icon: Eye },
+    { id: 'automation', label: 'Automation', Icon: Workflow },
+    { id: 'smarthome', label: 'Smart Home', Icon: Home },
+    { id: 'security', label: 'Security', Icon: Lock },
+  ];
+
+  const filteredVoices = voices.filter((v) => voiceGender === 'all' || (v.labels?.gender || '').toLowerCase() === voiceGender);
+  const stateLabel = phase === 'standby' ? 'ONLINE' : phase === 'processing' ? 'THINKING' : phase.toUpperCase();
+
+  return (
+    <div
+      className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#06090f] text-slate-100"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse 60% 42% at 68% -12%, rgba(34,211,238,0.13), transparent), radial-gradient(ellipse 48% 35% at 10% 108%, rgba(99,102,241,0.10), transparent), linear-gradient(rgba(148,163,184,0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.025) 1px, transparent 1px)',
+        backgroundSize: '100% 100%, 100% 100%, 56px 56px, 56px 56px',
+      }}
+    >
+      {/* Unified Sleek Single-Tier Navigation & Telemetry Strip */}
+      <div className="shrink-0 flex items-center justify-between gap-3 px-4 md:px-5 border-b border-white/[0.06] bg-[#090d16]/85 backdrop-blur-xl">
+        <div className="flex items-center gap-1 overflow-x-auto min-w-0">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`relative inline-flex items-center gap-1.5 px-3 py-3 text-xs font-medium whitespace-nowrap transition ${
+                tab === t.id ? 'text-cyan-300' : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <t.Icon className="w-3.5 h-3.5" />
+              <span>{t.label}</span>
+              {t.badge && <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-indigo-500/25 text-indigo-200">{t.badge}</span>}
+              {tab === t.id && <span className="absolute bottom-0 left-2.5 right-2.5 h-[2px] rounded-full bg-gradient-to-r from-cyan-400 to-indigo-400" />}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 py-1.5">
+          <div className="hidden xl:flex items-center gap-1.5 font-mono text-[10px]">
+            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${
+              phase === 'listening' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                : phase === 'speaking' ? 'border-cyan-400/45 bg-cyan-500/10 text-cyan-200'
+                  : phase === 'processing' ? 'border-indigo-400/45 bg-indigo-500/10 text-indigo-200'
+                    : 'border-white/[0.08] bg-white/[0.03] text-slate-300'
+            }`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${phase === 'listening' ? 'bg-emerald-400 animate-pulse' : phase === 'speaking' ? 'bg-cyan-300 animate-pulse' : phase === 'processing' ? 'bg-indigo-400 animate-pulse' : 'bg-emerald-400'}`} />
+              {stateLabel}
+            </span>
+            <span className="px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.06] text-slate-400">CPU <strong className="text-slate-100">{metrics ? `${metrics.cpu.usagePct.toFixed(0)}%` : '--%'}</strong></span>
+            <span className="px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.06] text-slate-400">RAM <strong className="text-slate-100">{metrics ? `${metrics.memory.usagePct.toFixed(0)}%` : '--%'}</strong></span>
+            {metrics?.battery?.available && (
+              <span className="px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.06] text-slate-400">BAT <strong className="text-emerald-300">{metrics.battery.percent}%</strong></span>
+            )}
+          </div>
+          <button
+            onClick={() => setMobileRailOpen((s) => !s)}
+            className={`lg:hidden inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium border transition ${
+              mobileRailOpen
+                ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                : 'border-white/10 bg-white/[0.04] text-slate-300'
+            }`}
+            title="Voice & Quick Controls"
+          >
+            <Volume2 className="w-3 h-3" /> Voice
+          </button>
+          <button
+            onClick={() => void saveSettings({ wake_word_enabled: !globalWakeEnabled, wake_word: wakeWord })}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium border transition ${
+              globalWakeEnabled
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-cyan-400/40'
+            }`}
+          >
+            <Radio className="w-3 h-3" /> {globalWakeEnabled ? 'Wake On' : 'Wake Off'}
+          </button>
+          <button
+            onClick={handleEmergencyStop}
+            className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-red-500 to-rose-500 hover:from-red-400 hover:to-rose-400 text-white font-semibold text-[11px] px-3 py-1 shadow-lg shadow-red-500/20 transition"
+          >
+            <OctagonX className="w-3.5 h-3.5" /> Stop
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="mx-5 mt-3 aura-fade-up flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span className="flex-1">{notice}</span>
+          <button onClick={() => setNotice('')} className="text-amber-300 hover:text-white">×</button>
+        </div>
+      )}
+
+      {/* ==================== COMMAND CENTER ==================== */}
+      {tab === 'command' && (
+        <div className="flex-1 min-h-0 grid lg:grid-cols-12 overflow-hidden">
+          {/* Main Column */}
+          <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0">
+            <div className="flex-1 overflow-y-auto px-4 md:px-7 py-5">
+              <div className="max-w-4xl mx-auto space-y-5">
+                {/* Symmetrical Premium Glass Hero Card */}
+                <div className="aura-fade-up relative overflow-hidden rounded-3xl border border-white/[0.09] bg-gradient-to-br from-[#101829]/90 via-[#0d1422]/85 to-[#0b101d]/90 p-5 md:p-6 shadow-2xl shadow-black/35">
+                  <div className="pointer-events-none absolute -top-20 -right-20 w-64 h-64 rounded-full bg-cyan-500/10 blur-3xl" />
+                  <div className="relative flex flex-col sm:flex-row items-center gap-5">
+                    <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="compact" />
+                    <div className="flex-1 text-center sm:text-left space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                        <h3 className="text-2xl font-bold tracking-tight text-white">Hey, {firstName}</h3>
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-mono px-2.5 py-0.5 rounded-full border ${
+                          status?.desktopAgent?.connected
+                            ? 'border-cyan-400/35 bg-cyan-500/10 text-cyan-200'
+                            : 'border-white/10 bg-white/5 text-slate-400'
+                        }`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400' : 'bg-slate-500'}`} />
+                          {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud Mode'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2.5 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+                          <Volume2 className="w-2.5 h-2.5" /> {activeVoiceLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs md:text-[13px] text-slate-400">
+                        Your intelligent co-pilot — automatically hires the right specialist for chat, coding, research, or laptop control.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Polished Quick Action Grid */}
+                  <div className="relative mt-5 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {QUICK_ACTIONS.map((a) => (
+                      <button
+                        key={a.label}
+                        onClick={() => executeCommand(a.prompt, false)}
+                        className="group flex items-center gap-2.5 rounded-2xl border border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.06] hover:border-cyan-400/35 px-3 py-2.5 text-left transition"
+                      >
+                        <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${a.color}`}>
+                          <a.Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-100 truncate group-hover:text-cyan-200 transition">{a.label}</div>
+                          <div className="text-[10px] text-slate-500 truncate">{a.desc}</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Conversation Thread */}
+                <div className="space-y-4 pb-2">
+                  {chat.map((msg) => (
+                    <div key={msg.id} className={`aura-fade-up flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                      {msg.role === 'assistant' && (
+                        <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-400/25 to-indigo-500/30 border border-cyan-400/40 flex items-center justify-center text-cyan-200 font-bold text-xs shrink-0 mt-0.5 shadow-lg shadow-cyan-500/10">
+                          J
+                        </div>
+                      )}
+                      <div className={`group max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                        msg.role === 'user'
+                          ? 'bg-gradient-to-br from-cyan-500/20 to-sky-600/15 border border-cyan-400/35 text-white'
+                          : 'bg-[#0f1624]/90 border border-white/[0.08] text-slate-100 shadow-lg shadow-black/25 backdrop-blur'
+                      }`}>
+                        {msg.run?.hired_agent && (
+                          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-400/30 text-cyan-200">
+                              <CheckCircle2 className="w-2.5 h-2.5" /> {msg.run.hired_agent.name}
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-500">{msg.run.hired_agent.role}</span>
+                          </div>
+                        )}
+
+                        <MarkdownBlock content={msg.content} />
+
+                        {msg.run?.status === 'awaiting_confirmation' && (
+                          <div className="mt-3 pt-2.5 border-t border-amber-500/20 flex flex-wrap items-center gap-2 text-xs">
+                            <ShieldAlert className="w-4 h-4 text-amber-300" />
+                            <span className="text-amber-200 flex-1">{msg.run.confirmation_payload?.reason}</span>
+                            <button onClick={() => handleConfirm(msg.run!.id, true)} className="rounded-lg bg-amber-500 text-zinc-950 font-semibold px-3 py-1">Approve</button>
+                            <button onClick={() => handleConfirm(msg.run!.id, false)} className="rounded-lg border border-white/15 px-3 py-1">Cancel</button>
+                          </div>
+                        )}
+
+                        <div className="mt-2 pt-1.5 border-t border-white/[0.04] flex items-center justify-between gap-3 text-[10px] font-mono text-slate-500">
+                          <span>{msg.at}</span>
+                          {msg.role === 'assistant' && msg.content && (
+                            <div className="flex items-center gap-3">
+                              <button
+                                onClick={() => {
+                                  navigator.clipboard.writeText(msg.content).catch(() => {});
+                                  setCopiedId(msg.id);
+                                  setTimeout(() => setCopiedId(null), 1500);
+                                }}
+                                className="inline-flex items-center gap-1 text-slate-400 hover:text-cyan-300 transition"
+                              >
+                                <Copy className="w-3 h-3" /> {copiedId === msg.id ? 'Copied' : 'Copy'}
+                              </button>
+                              <button onClick={() => speakText(msg.content)} className="inline-flex items-center gap-1 text-slate-400 hover:text-cyan-300 transition">
+                                <Volume2 className="w-3 h-3" /> Speak
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {phase === 'processing' && (
+                    <div className="flex items-center gap-2 text-xs font-mono text-cyan-300 pl-11">
+                      <Sparkles className="w-3.5 h-3.5 animate-pulse" /> Hiring specialist &amp; replying...
+                    </div>
+                  )}
+                  <div ref={endRef} />
+                </div>
+              </div>
+            </div>
+
+            {/* Live Transcript Pill */}
+            {(phase === 'listening' || phase === 'speaking' || partialText) && (
+              <div className="shrink-0 mx-4 md:mx-7 mb-2 max-w-4xl self-center w-[calc(100%-2rem)] md:w-[calc(100%-3.5rem)] flex items-center justify-between gap-2 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 backdrop-blur px-4 py-2 text-xs">
+                <span className="flex items-center gap-2 truncate">
+                  <span className={`w-2 h-2 rounded-full animate-pulse ${phase === 'listening' ? 'bg-emerald-400' : 'bg-cyan-300'}`} />
+                  <span className="truncate text-cyan-100">{partialText || (phase === 'speaking' ? 'Speaking... tap mic to interrupt' : 'Listening...')}</span>
+                </span>
+                <div className="flex gap-1.5 shrink-0">
+                  {phase === 'speaking' && (
+                    <button onClick={() => { stopPlayback(); startListening(); }} className="rounded-lg bg-amber-500 text-zinc-950 font-semibold px-2.5 py-1 text-[11px]">Interrupt</button>
+                  )}
+                  <button onClick={() => { setContinuousVoice(false); stopAllLocal(); setPhase('standby'); }} className="rounded-lg bg-white/10 hover:bg-white/20 px-2 py-1">
+                    <Square className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Floating Modern Composer */}
+            <div className="shrink-0 px-4 md:px-7 py-3 border-t border-white/[0.06] bg-[#080c14]/85 backdrop-blur-xl">
+              <div className="max-w-4xl mx-auto flex items-center gap-2 rounded-2xl border border-white/10 focus-within:border-cyan-400/55 focus-within:shadow-[0_0_24px_rgba(34,211,238,0.12)] bg-[#0f1624] px-3 py-2 transition">
+                <button
+                  onClick={onOrbClick}
+                  className={`p-2 rounded-xl transition ${phase === 'listening' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40 animate-pulse' : 'text-slate-400 hover:bg-white/[0.07] hover:text-cyan-300'}`}
+                  title={phase === 'listening' ? 'Stop listening' : 'Speak command'}
+                >
+                  {phase === 'listening' ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+                <button
+                  onClick={toggleHandsFree}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium border transition shrink-0 ${
+                    continuousVoice
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                      : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-cyan-300 hover:border-cyan-400/35'
+                  }`}
+                  title="Hands-free continuous voice talk (bolte raho, type nahi karna padega)"
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${continuousVoice ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+                  <span className="hidden sm:inline">{continuousVoice ? 'Talk On' : 'Hands-Free'}</span>
+                </button>
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') executeCommand(undefined, true); }}
+                  placeholder={phase === 'listening' ? 'Listening... boliye (command ya baat karein)' : "Type ya Mic dabakar bolein ('open youtube', 'volume badhao', ya normal baat)..."}
+                  className="flex-1 bg-transparent outline-none text-sm text-white placeholder:text-slate-500"
+                />
+                <span className="hidden sm:inline text-[10px] font-mono text-slate-600 pr-1">Enter ↵</span>
+                <button
+                  onClick={() => executeCommand(undefined, true)}
+                  className="p-2.5 rounded-xl bg-gradient-to-br from-cyan-400 to-sky-400 hover:from-cyan-300 hover:to-sky-300 text-zinc-950 shadow-md shadow-cyan-500/20 transition"
+                  title="Send"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Refined Glass Right Rail (also accessible on mobile via Voice button!) */}
+          <aside className={`${mobileRailOpen ? 'flex fixed inset-x-3 bottom-16 top-28 z-40 rounded-2xl border border-cyan-500/30 shadow-2xl' : 'hidden'} lg:static lg:flex lg:col-span-4 xl:col-span-3 flex-col gap-3.5 p-4 overflow-y-auto border-l border-white/[0.06] bg-[#080c15]/95 lg:bg-[#080c15]/70 backdrop-blur-md`}>
+            {/* 1. ZARA Voice Card */}
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0f1624]/85 p-4 space-y-3 text-xs shadow-lg shadow-black/20">
+              <div className="flex items-center justify-between">
+                <h4 className="font-semibold text-white flex items-center gap-1.5"><Volume2 className="w-3.5 h-3.5 text-cyan-400" /> ZARA Voice</h4>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">Neural HI/EN</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#080c14] border border-white/[0.06] text-[10px]">
+                {(['all', 'female', 'male'] as VoiceGenderFilter[]).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setVoiceGender(g)}
+                    className={`py-1.5 rounded-lg capitalize transition ${
+                      voiceGender === g ? 'bg-cyan-500/20 text-cyan-200 font-semibold border border-cyan-400/35' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={voiceId}
+                onChange={(e) => setVoiceId(e.target.value)}
+                className="w-full rounded-xl bg-[#080c14] border border-white/10 px-3 py-2 text-[11px] text-slate-100 outline-none focus:border-cyan-400/50"
+              >
+                {filteredVoices.map((v) => (
+                  <option key={v.voice_id} value={v.voice_id}>{v.name}</option>
+                ))}
+              </select>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span className="font-mono">Speed {voiceSpeed.toFixed(2)}x</span>
+                <input type="range" min={0.75} max={1.3} step={0.05} value={voiceSpeed} onChange={(e) => setVoiceSpeed(Number(e.target.value))} className="w-28" />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span>Mic Language</span>
+                <select
+                  value={lang}
+                  onChange={(e) => {
+                    const nextLang = e.target.value as 'en' | 'hi' | 'hinglish';
+                    setLang(nextLang);
+                    void saveSettings({ language: nextLang });
+                  }}
+                  className="rounded-lg bg-[#080c14] border border-white/10 px-2 py-1 text-[10px] text-slate-200 outline-none"
+                >
+                  <option value="hinglish">Hinglish (en-IN)</option>
+                  <option value="hi">Hindi (hi-IN)</option>
+                  <option value="en">English (en-IN)</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button onClick={() => runTrial('hi')} className="rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-cyan-400/40 py-1.5 text-[11px] font-medium transition">Trial HI</button>
+                <button onClick={() => runTrial('en')} className="rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-cyan-400/40 py-1.5 text-[11px] font-medium transition">Trial EN</button>
+                <button
+                  onClick={async () => {
+                    await saveSettings({ voice_id: voiceId, language: lang, voice_speed: voiceSpeed });
+                    await api.updateProfile({ voice_name: voiceId }).catch(() => {});
+                    setVoiceStatusMsg('Saved ✓');
+                    setTimeout(() => setVoiceStatusMsg(''), 2500);
+                  }}
+                  className="rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 hover:from-cyan-300 hover:to-sky-300 text-zinc-950 py-1.5 text-[11px] font-semibold transition"
+                >
+                  Save
+                </button>
+              </div>
+              {voiceStatusMsg && <div className="text-[10px] font-mono text-emerald-300 text-center">{voiceStatusMsg}</div>}
+            </div>
+
+            {/* 2. Quick Controls */}
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0f1624]/85 p-4 space-y-3 shadow-lg shadow-black/20">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold text-white">Quick Controls</h4>
+                <button onClick={() => setTab('control')} className="text-[11px] text-cyan-400 hover:text-cyan-300 transition">All →</button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <button onClick={() => runQuickControl('volume_up')} className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] hover:border-cyan-400/35 py-2 transition"><Volume2 className="w-3.5 h-3.5 text-cyan-300" /> Vol +</button>
+                <button onClick={() => runQuickControl('volume_down')} className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] hover:border-cyan-400/35 py-2 transition"><Volume1 className="w-3.5 h-3.5 text-cyan-300" /> Vol −</button>
+                <button onClick={() => runQuickControl('mute')} className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] hover:border-cyan-400/35 py-2 transition"><VolumeX className="w-3.5 h-3.5 text-slate-300" /> Mute</button>
+                <button onClick={() => runQuickControl('play_pause')} className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] hover:border-cyan-400/35 py-2 transition"><Play className="w-3.5 h-3.5 text-emerald-300" /> Play</button>
+                <button onClick={() => runQuickControl('brightness_up')} className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] hover:border-cyan-400/35 py-2 transition"><Sun className="w-3.5 h-3.5 text-amber-300" /> Bright +</button>
+                <button onClick={() => runQuickControl('brightness_down')} className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] hover:border-cyan-400/35 py-2 transition"><Moon className="w-3.5 h-3.5 text-indigo-300" /> Bright −</button>
+                <button onClick={() => runQuickControl('screenshot')} className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] hover:border-cyan-400/35 py-2 transition"><Camera className="w-3.5 h-3.5 text-sky-300" /> Screen</button>
+                <button onClick={() => runQuickControl('lock_screen')} className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] hover:border-red-400/35 py-2 transition"><LockKeyhole className="w-3.5 h-3.5 text-rose-300" /> Lock</button>
+              </div>
+            </div>
+
+            {/* 3. Recent Activity & Memory */}
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0f1624]/85 p-4 space-y-2.5 shadow-lg shadow-black/20">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold text-white flex items-center gap-1.5"><Activity className="w-3.5 h-3.5 text-cyan-400" /> Recent Activity</h4>
+                {onNavigate && (
+                  <button onClick={() => onNavigate('memory')} className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20 transition">
+                    <Brain className="w-3 h-3" /> {memoryCount}
+                  </button>
+                )}
+              </div>
+              {runs.length === 0 ? (
+                <div className="text-[11px] text-slate-500">No tasks executed yet</div>
+              ) : (
+                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                  {runs.slice(0, 6).map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => openHistoryRun(r.id)}
+                      className="w-full text-left rounded-xl bg-[#080c14] border border-white/[0.05] hover:border-cyan-400/30 px-2.5 py-2 text-[11px] transition"
+                    >
+                      <div className="truncate text-slate-200">{r.prompt}</div>
+                      <div className="flex items-center justify-between font-mono text-[10px] text-slate-500 mt-0.5">
+                        <span className="truncate">{r.hired_agent?.name || r.selected_agents?.[0] || 'JARVIS'}</span>
+                        <span className={`inline-flex items-center gap-1 ${r.status === 'completed' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${r.status === 'completed' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                          {r.status}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* ==================== OTHER TABS ==================== */}
+      {tab !== 'command' && (
+        <div className="flex-1 overflow-y-auto p-5 md:p-6">
+          {tab === 'team' && (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 max-w-6xl mx-auto">
+              {agents.map((a) => (
+                <div key={a.id} className="aura-fade-up rounded-2xl border border-white/[0.08] bg-[#0f1624]/85 p-4 space-y-2.5 flex flex-col hover:border-cyan-400/35 transition shadow-lg shadow-black/20">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-sm text-white">{a.name}</div>
+                      <div className="text-[11px] font-mono text-cyan-300">{a.role}</div>
+                    </div>
+                    <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-300">{a.status}</span>
+                  </div>
+                  <p className="text-xs text-slate-400 flex-1">{a.description}</p>
+                  <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[11px] font-mono text-slate-500">
+                    <span>Runs: {a.totalRuns}</span>
+                    <button onClick={() => { setTab('command'); setInput(`[${a.name}] `); }} className="text-cyan-400 hover:text-cyan-300 transition">Hire →</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {tab === 'whatsapp' && <div className="max-w-5xl mx-auto"><JarvisWhatsAppPanel onPendingChange={setWaPending} /></div>}
+          {tab === 'connections' && <div className="max-w-6xl mx-auto"><JarvisConnectionsPanel /></div>}
+          {tab === 'control' && <div className="max-w-5xl mx-auto"><JarvisSystemPanel onNotice={setNotice} /></div>}
+          {tab === 'screen' && <div className="max-w-5xl mx-auto"><JarvisScreenPanel language={lang} screenCtrl={screenCtrl} /></div>}
+          {tab === 'automation' && <div className="max-w-5xl mx-auto"><JarvisAutomationPanel /></div>}
+          {tab === 'smarthome' && <div className="max-w-5xl mx-auto"><JarvisSmartHomePanel /></div>}
+          {tab === 'security' && (
+            <div className="max-w-5xl mx-auto">
+              <JarvisSecurityPanel
+                permissions={settings?.desktop_permissions || DEFAULT_PERMS}
+                onUpdatePerms={async (next) => { await saveSettings({ desktop_permissions: next }); loadAll(); }}
+                onEmergencyStop={handleEmergencyStop}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

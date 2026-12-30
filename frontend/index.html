@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="ZARA — Personal AI Agent with voice, interactive Q&A, laptop control, and installable mobile PWA">
+    <title>ZARA — Personal AI Agent</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/src/styles/main.css?v=14">
+    <link rel="stylesheet" href="/src/styles/orb.css?v=14">
+    <link rel="stylesheet" href="/src/styles/chat.css?v=14">
+    <link rel="stylesheet" href="/src/styles/panels.css?v=14">
+    <link rel="icon" href="/icons/icon-192.png" type="image/png">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/icons/icon-192.png">
+    <meta name="theme-color" content="#080a0f">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="ZARA AI">
+</head>
+<body>
+    <div id="app" data-state="idle">
+        <div class="bg-grid" aria-hidden="true"></div>
+        <div class="bg-glow" aria-hidden="true"></div>
+
+        <!-- ==================== Sidebar Navigation (Desktop) ==================== -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-brand">
+                <div class="brand-mark">
+                    <span class="brand-glyph">Z</span>
+                    <span class="brand-ring"></span>
+                </div>
+                <div class="brand-meta">
+                    <div class="brand-name">ZARA</div>
+                    <div class="brand-role">AI AGENT · PRO</div>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav" aria-label="Primary navigation">
+                <button class="nav-item active" data-view="command">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span>Command</span>
+                </button>
+                <button class="nav-item" data-view="team">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    <span>AI Team</span>
+                    <span class="nav-badge" style="background:rgba(129,140,248,0.22);color:#c7d2fe;">6</span>
+                </button>
+                <button class="nav-item" data-view="control">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                    <span>Laptop Control</span>
+                </button>
+                <button class="nav-item" data-view="tasks">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                    <span>Tasks &amp; Reminders</span>
+                    <span class="nav-badge" id="nav-reminders-badge" style="display:none;">0</span>
+                </button>
+                <button class="nav-item" data-view="memory">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"/><path d="M9 21h6"/></svg>
+                    <span>Memory</span>
+                </button>
+                <button class="nav-item" data-view="mobile">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                    <span>Mobile &amp; Live</span>
+                </button>
+                <button class="nav-item" data-view="settings">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    <span>Settings</span>
+                </button>
+            </nav>
+
+            <!-- Compact System Readiness Block -->
+            <div class="sidebar-status">
+                <div class="sidebar-health-header">
+                    <span>SYSTEM HEALTH</span>
+                    <span id="health-percent" class="mono">—</span>
+                </div>
+                <div class="health-bar-track"><div class="health-bar-fill" id="health-bar-fill"></div></div>
+                <div class="status-grid-mini">
+                    <div class="status-item" id="status-brain"><span class="status-dot"></span><span class="status-label">AI Brain</span><span class="status-value">—</span></div>
+                    <div class="status-item" id="status-memory"><span class="status-dot"></span><span class="status-label">Memory</span><span class="status-value">—</span></div>
+                    <div class="status-item" id="status-tools"><span class="status-dot"></span><span class="status-label">Tools</span><span class="status-value">—</span></div>
+                    <div class="status-item" id="status-voice"><span class="status-dot"></span><span class="status-label">Voice</span><span class="status-value">—</span></div>
+                    <div class="status-item" id="status-web" style="display:none;"><span class="status-dot"></span><span class="status-label">Web</span><span class="status-value">—</span></div>
+                    <div class="status-item" id="status-control" style="display:none;"><span class="status-dot"></span><span class="status-label">Control</span><span class="status-value">—</span></div>
+                </div>
+                <div class="connection-status" id="connection-status">
+                    <span class="status-dot status-dot-disconnected"></span>
+                    <span>Connecting...</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- ==================== Main Content Shell ==================== -->
+        <div class="workspace">
+            <!-- Top Header Bar -->
+            <header class="topbar">
+                <div class="topbar-left">
+                    <div class="topbar-title-group">
+                        <h1 class="topbar-title" id="topbar-view-title">Command Center</h1>
+                        <span class="state-label" id="state-label" data-state="idle">IDLE</span>
+                    </div>
+                </div>
+
+                <div class="topbar-telemetry" id="topbar-telemetry" title="Live laptop metrics">
+                    <span class="tele-pill">CPU <strong id="mini-cpu">--%</strong></span>
+                    <span class="tele-pill">RAM <strong id="mini-ram">--%</strong></span>
+                    <span class="tele-pill" id="mini-battery-wrap" style="display:none;">BAT <strong id="mini-battery">--%</strong></span>
+                </div>
+
+                <div class="topbar-right">
+                    <button class="btn-guest" id="btn-guest-mode" title="Guest Talk Mode — let someone else talk to ZARA safely">
+                        <span class="btn-guest-dot"></span>
+                        <span id="btn-guest-label">Guest Off</span>
+                    </button>
+                    <button class="btn-activate" id="btn-activate" title="Toggle hands-free always-on voice listening">
+                        <span class="btn-activate-dot"></span>
+                        <span class="btn-activate-label" id="btn-activate-label">Voice Off</span>
+                    </button>
+                    <button class="topbar-icon-btn" id="btn-install-pwa-header" title="Install ZARA Mobile / Desktop App">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    </button>
+                    <div class="topbar-notif" id="top-bar-notif" title="Alerts">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                        <span class="notif-badge" id="notif-badge" style="display:none;">0</span>
+                    </div>
+                    <div class="topbar-clock">
+                        <span id="top-bar-time">--:--</span>
+                        <span id="top-bar-date">--</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- ==================== VIEW 1: COMMAND (AI Agent + Orb + Chat) ==================== -->
+            <section class="view active" id="view-command" data-view="command">
+                <div class="command-grid">
+                    <div class="command-main">
+                        <!-- Compact Presence Banner with Live Orb -->
+                        <div class="agent-hero">
+                            <div class="orb-container" id="orb-container">
+                                <div class="orb-ring orb-ring-outer"></div>
+                                <div class="orb-ring orb-ring-middle"></div>
+                                <div class="orb-ring orb-ring-inner"></div>
+                                <div class="orb" id="zara-orb">
+                                    <div class="orb-core"></div>
+                                    <div class="orb-pulse"></div>
+                                </div>
+                                <div class="orb-particles" id="orb-particles"></div>
+                            </div>
+                            <div class="agent-hero-copy">
+                                <div class="greeting-line" id="greeting-line">Hey, Himesh</div>
+                                <div class="greeting-sub" id="greeting-sub">Ask anything, control your laptop, or let me guide you step by step.</div>
+                                <div class="hero-chips">
+                                    <button class="hero-chip" data-prompt="Google par latest AI news search karo">Google search</button>
+                                    <button class="hero-chip" data-prompt="Research Python FastAPI best practices">Research</button>
+                                    <button class="hero-chip" data-prompt="Scroll down">Scroll down</button>
+                                    <button class="hero-chip" data-prompt="Ye aapse baat karna chahta hai">Guest Mode</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Chat Stream -->
+                        <div class="chat-container" id="chat-container">
+                            <div class="chat-messages" id="chat-messages">
+                                <div class="message message-assistant">
+                                    <div class="message-avatar">Z</div>
+                                    <div class="message-content">
+                                        <p>Hey boss! Main <strong>ZARA</strong> hoon — ab full laptop control aur interactive Q&amp;A ke saath ready. Batao kya karna hai?</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Live Voice / Transcript Bar -->
+                            <div class="voice-live-bar" id="voice-live-bar" style="display:none;">
+                                <span class="voice-live-dot" id="voice-live-dot"></span>
+                                <span class="voice-live-text" id="voice-live-text">Listening...</span>
+                            </div>
+
+                            <!-- Command Composer -->
+                            <div class="chat-composer">
+                                <button class="btn-mic" id="btn-mic" title="Voice input / toggle listening">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                                        <line x1="12" y1="19" x2="12" y2="23"/>
+                                        <line x1="8" y1="23" x2="16" y2="23"/>
+                                    </svg>
+                                </button>
+                                <input type="text" id="chat-input" placeholder="Message ZARA, give a laptop command, or say 'Zara'..." autocomplete="off">
+                                <button class="btn-stop" id="btn-stop" title="Stop / Cancel" style="display:none;">
+                                    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                                </button>
+                                <button class="btn-send" id="btn-send" title="Send">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <line x1="22" y1="2" x2="11" y2="13"/>
+                                        <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right Context Rail (Desktop only) -->
+                    <aside class="context-rail">
+                        <div class="rail-card">
+                            <div class="rail-card-header">
+                                <h3>Quick Controls</h3>
+                                <button class="text-link-btn" data-jump="control">All →</button>
+                            </div>
+                            <div class="mini-ctrl-grid">
+                                <button class="mini-ctrl-btn" data-tool="control_volume" data-args='{"action":"up"}'>Vol +</button>
+                                <button class="mini-ctrl-btn" data-tool="control_volume" data-args='{"action":"down"}'>Vol −</button>
+                                <button class="mini-ctrl-btn" data-tool="control_volume" data-args='{"action":"toggle_mute"}'>Mute</button>
+                                <button class="mini-ctrl-btn" data-tool="media_control" data-args='{"action":"play_pause"}'>Play/Pause</button>
+                                <button class="mini-ctrl-btn" data-tool="control_brightness" data-args='{"action":"up"}'>Bright +</button>
+                                <button class="mini-ctrl-btn" data-tool="control_brightness" data-args='{"action":"down"}'>Bright −</button>
+                                <button class="mini-ctrl-btn" data-tool="take_screenshot" data-args='{}'>Screenshot</button>
+                                <button class="mini-ctrl-btn" data-tool="lock_screen" data-args='{}'>Lock PC</button>
+                            </div>
+                        </div>
+
+                        <div class="rail-card">
+                            <div class="rail-card-header">
+                                <h3>Tool Activity</h3>
+                            </div>
+                            <div id="tool-activity" class="tool-activity">
+                                <div class="empty-state">No recent activity yet</div>
+                            </div>
+                        </div>
+
+                        <div class="rail-card">
+                            <div class="rail-card-header">
+                                <h3>Live Memory</h3>
+                                <span class="count-pill"><span class="memory-count">0</span></span>
+                            </div>
+                            <div class="rail-meta-row" id="memory-indicator">
+                                <span class="muted-sm">Persistent knowledge active</span>
+                                <button class="text-link-btn" data-jump="memory">Manage →</button>
+                            </div>
+                        </div>
+                    </aside>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 1B: AI TEAM (Chief HR + Specialists) ==================== -->
+            <section class="view" id="view-team" data-view="team">
+                <div class="view-scroll">
+                    <div class="section-intro">
+                        <div>
+                            <h2>AI Organization Team</h2>
+                            <p>ZARA acts as Chief Brain &amp; HR Head — routing every command to the right specialist employee instantly</p>
+                        </div>
+                        <button class="btn-secondary" id="btn-refresh-agents">Refresh Team</button>
+                    </div>
+
+                    <div id="team-chief-slot"></div>
+
+                    <div class="team-grid" id="team-specialists-grid">
+                        <div class="empty-state">Loading specialist AI team...</div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h3>Recent HR Delegation Log</h3>
+                            <span class="count-pill-lg" id="team-total-delegations">0 routed</span>
+                        </div>
+                        <div class="delegation-list" id="delegation-log-list">
+                            <div class="empty-state">No delegations yet — send a command in Command Center!</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 2: LAPTOP CONTROL CENTER ==================== -->
+            <section class="view" id="view-control" data-view="control">
+                <div class="view-scroll">
+                    <div class="section-intro">
+                        <div>
+                            <h2>Laptop Control Center</h2>
+                            <p id="sys-os-label">Monitoring live system telemetry and direct OS controls</p>
+                        </div>
+                        <button class="btn-secondary" id="btn-refresh-metrics">Refresh</button>
+                    </div>
+
+                    <!-- KPI Telemetry Cards -->
+                    <div class="kpi-grid">
+                        <div class="kpi-card">
+                            <div class="kpi-label">CPU Load</div>
+                            <div class="kpi-value" id="kpi-cpu">--%</div>
+                            <div class="kpi-track"><div class="kpi-fill" id="kpi-cpu-bar"></div></div>
+                            <div class="kpi-sub" id="kpi-cpu-sub">— cores</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">Memory (RAM)</div>
+                            <div class="kpi-value" id="kpi-ram">--%</div>
+                            <div class="kpi-track"><div class="kpi-fill kpi-fill-indigo" id="kpi-ram-bar"></div></div>
+                            <div class="kpi-sub" id="kpi-ram-sub">— / — GB</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">Storage (Disk)</div>
+                            <div class="kpi-value" id="kpi-disk">--%</div>
+                            <div class="kpi-track"><div class="kpi-fill kpi-fill-emerald" id="kpi-disk-bar"></div></div>
+                            <div class="kpi-sub" id="kpi-disk-sub">— / — GB</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">Battery &amp; Network</div>
+                            <div class="kpi-value" id="kpi-bat">--</div>
+                            <div class="kpi-track"><div class="kpi-fill kpi-fill-amber" id="kpi-bat-bar"></div></div>
+                            <div class="kpi-sub" id="kpi-wifi-sub">Checking WiFi...</div>
+                        </div>
+                    </div>
+
+                    <div class="control-two-col">
+                        <!-- Hardware & OS Controls -->
+                        <div class="card">
+                            <div class="card-header"><h3>System &amp; Hardware Controls</h3></div>
+                            <div class="control-group-label">Audio &amp; Brightness</div>
+                            <div class="control-btn-grid">
+                                <button class="ctrl-btn" data-tool="control_volume" data-args='{"action":"up"}'>🔊 Volume Up</button>
+                                <button class="ctrl-btn" data-tool="control_volume" data-args='{"action":"down"}'>🔉 Volume Down</button>
+                                <button class="ctrl-btn" data-tool="control_volume" data-args='{"action":"toggle_mute"}'>🔇 Toggle Mute</button>
+                                <button class="ctrl-btn" data-tool="control_brightness" data-args='{"action":"up"}'>☀️ Bright +15%</button>
+                                <button class="ctrl-btn" data-tool="control_brightness" data-args='{"action":"down"}'>🌙 Bright −15%</button>
+                                <button class="ctrl-btn" data-tool="control_brightness" data-args='{"action":"set","level":50}'>◐ Bright 50%</button>
+                            </div>
+                            <div class="control-group-label">Media Playback</div>
+                            <div class="control-btn-grid">
+                                <button class="ctrl-btn" data-tool="media_control" data-args='{"action":"previous"}'>⏮ Previous</button>
+                                <button class="ctrl-btn" data-tool="media_control" data-args='{"action":"play_pause"}'>⏯ Play / Pause</button>
+                                <button class="ctrl-btn" data-tool="media_control" data-args='{"action":"next"}'>⏭ Next</button>
+                            </div>
+                            <div class="control-group-label">Mouse, Cursor &amp; Navigation</div>
+                            <div class="control-btn-grid">
+                                <button class="ctrl-btn" data-tool="scroll_screen" data-args='{"direction":"up","amount":6}'>⬆ Scroll Up</button>
+                                <button class="ctrl-btn" data-tool="scroll_screen" data-args='{"direction":"down","amount":6}'>⬇ Scroll Down</button>
+                                <button class="ctrl-btn" data-tool="move_mouse" data-args='{"x":50,"y":50,"percent":true}'>⌖ Cursor Center</button>
+                                <button class="ctrl-btn" data-tool="click_screen" data-args='{"button":"left","clicks":1}'>🖱 Left Click</button>
+                                <button class="ctrl-btn" data-tool="click_screen" data-args='{"button":"left","clicks":2}'>🖱×2 Double</button>
+                                <button class="ctrl-btn" data-tool="click_screen" data-args='{"button":"right","clicks":1}'>🖱 Right Click</button>
+                                <button class="ctrl-btn" data-tool="press_key" data-args='{"key":"enter"}'>↵ Enter</button>
+                                <button class="ctrl-btn" data-tool="press_key" data-args='{"key":"tab"}'>⇥ Tab</button>
+                                <button class="ctrl-btn" data-tool="press_key" data-args='{"key":"escape"}'>⎋ Esc</button>
+                            </div>
+                            <div class="control-group-label">Window &amp; Power Actions</div>
+                            <div class="control-btn-grid">
+                                <button class="ctrl-btn" data-tool="minimize_all_windows" data-args='{}'>🗕 Show Desktop</button>
+                                <button class="ctrl-btn" data-tool="switch_window" data-args='{}'>⇄ Switch Window</button>
+                                <button class="ctrl-btn" data-tool="desktop_hotkey" data-args='{"action":"snap_left"}'>◧ Snap Left</button>
+                                <button class="ctrl-btn" data-tool="desktop_hotkey" data-args='{"action":"snap_right"}'>◨ Snap Right</button>
+                                <button class="ctrl-btn" data-tool="desktop_hotkey" data-args='{"action":"task_manager"}'>📊 Task Manager</button>
+                                <button class="ctrl-btn ctrl-btn-warn" data-tool="lock_screen" data-args='{}'>🔒 Lock Screen</button>
+                            </div>
+                        </div>
+
+                        <!-- Live Screenshot & Camera Preview -->
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Remote Screen &amp; Camera</h3>
+                                <div style="display:flex;gap:7px;">
+                                    <button class="btn-secondary-sm" id="btn-capture-camera">📷 Camera</button>
+                                    <button class="btn-primary-sm" id="btn-capture-screen">Capture Screen</button>
+                                </div>
+                            </div>
+                            <div class="screenshot-frame" id="screenshot-frame">
+                                <img id="screenshot-img" alt="Latest laptop screenshot" style="display:none;">
+                                <div class="screenshot-placeholder" id="screenshot-placeholder">
+                                    Click <strong>Capture Screen</strong> to view your live laptop screen here (even from your phone).
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- App & Quick Actions Launcher -->
+                    <div class="card">
+                        <div class="card-header"><h3>Apps &amp; Quick Actions</h3></div>
+                        <div class="quick-actions-grid">
+                            <button class="quick-action-btn" data-action="open-vscode">💻 VS Code</button>
+                            <button class="quick-action-btn" data-action="open-chrome">🌐 Chrome</button>
+                            <button class="quick-action-btn" data-action="open-terminal">⌨️ Terminal</button>
+                            <button class="quick-action-btn" data-action="open-explorer">📁 Explorer</button>
+                            <button class="quick-action-btn" data-action="open-calc">🧮 Calculator</button>
+                            <button class="quick-action-btn" data-action="open-website">🔗 Open Website</button>
+                            <button class="quick-action-btn" data-action="search">🔍 Web Search</button>
+                            <button class="quick-action-btn" data-action="screenshot">📸 Screenshot</button>
+                            <button class="quick-action-btn" data-action="create-note">📝 Quick Note</button>
+                            <button class="quick-action-btn" data-action="system-info">ℹ️ Full SysInfo</button>
+                        </div>
+                    </div>
+
+                    <!-- Active Processes -->
+                    <div class="card">
+                        <div class="card-header">
+                            <h3>Top Running Applications</h3>
+                            <span class="muted-sm" id="sys-uptime-label">Uptime: —</span>
+                        </div>
+                        <div class="process-table-wrap">
+                            <table class="process-table">
+                                <thead>
+                                    <tr>
+                                        <th>Application</th>
+                                        <th>Instances</th>
+                                        <th>Memory</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="process-list-body">
+                                    <tr><td colspan="3" class="empty-state">Loading active processes...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 3: TASKS & REMINDERS ==================== -->
+            <section class="view" id="view-tasks" data-view="tasks">
+                <div class="view-scroll">
+                    <div class="section-intro">
+                        <div>
+                            <h2>Tasks &amp; Reminders</h2>
+                            <p>Track live AI actions and persistent scheduled reminders</p>
+                        </div>
+                    </div>
+
+                    <div class="control-two-col">
+                        <div class="card">
+                            <div class="card-header"><h3>Active Task</h3></div>
+                            <div id="task-current" class="task-current">
+                                <div class="empty-state">No active task right now</div>
+                            </div>
+                            <div class="card-subheader">Recent History</div>
+                            <div id="task-history" class="task-history">
+                                <div class="empty-state">No tasks yet</div>
+                            </div>
+                        </div>
+
+                        <div class="card" id="reminders-panel">
+                            <div class="card-header"><h3>Reminders</h3></div>
+                            <div class="reminder-add-row">
+                                <input type="text" id="reminder-add-title" placeholder="Remind me to..." class="field-input">
+                                <div class="reminder-controls-row">
+                                    <input type="datetime-local" id="reminder-add-due" class="field-input">
+                                    <select id="reminder-add-recurrence" class="field-input">
+                                        <option value="none">Once</option>
+                                        <option value="daily">Daily</option>
+                                        <option value="weekly">Weekly</option>
+                                    </select>
+                                    <button id="reminder-add-btn" class="btn-primary-sm">Add</button>
+                                </div>
+                            </div>
+                            <div class="reminder-filter-tabs" id="reminder-filter-tabs">
+                                <button class="reminder-tab active" data-filter="today">Today</button>
+                                <button class="reminder-tab" data-filter="upcoming">Upcoming</button>
+                                <button class="reminder-tab" data-filter="overdue">Overdue</button>
+                                <button class="reminder-tab" data-filter="completed">Done</button>
+                            </div>
+                            <div id="reminder-list" class="reminder-list">
+                                <div class="empty-state">No reminders yet</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 4: MEMORY VAULT ==================== -->
+            <section class="view" id="view-memory" data-view="memory">
+                <div class="view-scroll">
+                    <div class="section-intro">
+                        <div>
+                            <h2>Memory Vault</h2>
+                            <p>Persistent preferences and facts ZARA remembers across sessions</p>
+                        </div>
+                        <span class="count-pill-lg"><span id="memory-vault-count">0</span> stored</span>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h3>My Profile — Human Brain Memory</h3>
+                            <span class="badge-soft">Auto-Loaded</span>
+                        </div>
+                        <p class="card-desc">Pre-defined details that ZARA (Chief) and every specialist agent remember automatically on every turn.</p>
+                        <div class="profile-grid">
+                            <div>
+                                <label class="setting-label" for="prof-name">Your Name</label>
+                                <input type="text" id="prof-name" class="field-input" placeholder="Your name">
+                            </div>
+                            <div>
+                                <label class="setting-label" for="prof-address">Call Me As</label>
+                                <input type="text" id="prof-address" class="field-input" placeholder="boss / Himesh">
+                            </div>
+                            <div>
+                                <label class="setting-label" for="prof-languages">Languages</label>
+                                <input type="text" id="prof-languages" class="field-input" placeholder="Hindi, Hinglish, English">
+                            </div>
+                            <div>
+                                <label class="setting-label" for="prof-timezone">Timezone</label>
+                                <input type="text" id="prof-timezone" class="field-input" placeholder="Asia/Kolkata (IST)">
+                            </div>
+                            <div class="profile-field-full">
+                                <label class="setting-label" for="prof-bio">Bio / About You</label>
+                                <textarea id="prof-bio" class="field-input profile-textarea" placeholder="Short bio..."></textarea>
+                            </div>
+                            <div class="profile-field-full">
+                                <label class="setting-label" for="prof-goals">Current Goals</label>
+                                <textarea id="prof-goals" class="field-input profile-textarea" placeholder="What are you working on?"></textarea>
+                            </div>
+                            <div class="profile-field-full">
+                                <label class="setting-label" for="prof-instructions">Custom AI Instructions</label>
+                                <textarea id="prof-instructions" class="field-input profile-textarea" placeholder="How should ZARA behave and reply?"></textarea>
+                            </div>
+                            <div class="profile-field-full">
+                                <label class="setting-label" for="prof-tts-voice">ZARA Voice (Change Voice Anytime)</label>
+                                <div class="provider-row">
+                                    <select id="prof-tts-voice" class="field-input">
+                                        <option value="en-IN-NeerjaNeural">Neerja — Indian English / Hinglish (Female)</option>
+                                        <option value="en-IN-PrabhatNeural">Prabhat — Indian English / Hinglish (Male)</option>
+                                        <option value="hi-IN-SwaraNeural">Swara — Hindi Natural (Female)</option>
+                                        <option value="hi-IN-MadhurNeural">Madhur — Hindi Natural (Male)</option>
+                                        <option value="en-US-AriaNeural">Aria — US English Warm (Female)</option>
+                                        <option value="en-US-GuyNeural">Guy — US English Clear (Male)</option>
+                                        <option value="en-GB-SoniaNeural">Sonia — British English (Female)</option>
+                                        <option value="en-GB-RyanNeural">Ryan — British English (Male)</option>
+                                    </select>
+                                    <button type="button" class="btn-secondary-sm" id="btn-prof-preview-voice">🔊 Preview</button>
+                                </div>
+                                <div class="setting-hint" id="prof-voice-feedback"></div>
+                            </div>
+                            <div class="profile-field-full">
+                                <label class="setting-label" for="prof-contacts">Saved Contacts (one per line: <code>Name: +91XXXXXXXXXX</code>)</label>
+                                <textarea id="prof-contacts" class="field-input profile-textarea" placeholder="Rahul: 9876543210&#10;Mom: 9811122233"></textarea>
+                            </div>
+                        </div>
+                        <div style="margin-top:12px;">
+                            <button class="btn-primary-sm" id="btn-save-profile">Save Brain Profile</button>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="memory-toolbar">
+                            <input type="text" id="memory-add-input" placeholder="Save a new memory (e.g., 'I prefer TypeScript and dark mode')..." class="field-input">
+                            <button id="memory-add-btn" class="btn-primary-sm">Save Memory</button>
+                        </div>
+                        <input type="search" id="memory-search-input" placeholder="Filter stored memories..." class="field-input memory-search">
+                        <div id="memory-list" class="memory-list">
+                            <div class="empty-state">No memories yet</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 5: MOBILE & LIVE HUB ==================== -->
+            <section class="view" id="view-mobile" data-view="mobile">
+                <div class="view-scroll">
+                    <div class="section-intro">
+                        <div>
+                            <h2>Mobile App &amp; Live Setup</h2>
+                            <p>Install ZARA on your phone as a native-like app and connect it live to your laptop</p>
+                        </div>
+                    </div>
+
+                    <div class="control-two-col">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Install ZARA on Phone / PC</h3>
+                                <span class="badge-soft">PWA Ready</span>
+                            </div>
+                            <p class="card-desc">ZARA is an installable Progressive Web App with offline shell caching, safe-area mobile navigation, and automatic <code>wss://</code> support for HTTPS deployments.</p>
+                            <button class="btn-primary" id="btn-install-pwa">📲 Install ZARA App</button>
+                            <div class="setting-hint" id="pwa-install-status" style="margin-top:8px;"></div>
+                            <div class="steps-list">
+                                <div class="step-item"><span class="step-num">1</span><div><strong>Android (Chrome):</strong> Open the pairing link below → tap menu (⋮) → <em>Add to Home screen / Install app</em>.</div></div>
+                                <div class="step-item"><span class="step-num">2</span><div><strong>iPhone (Safari):</strong> Open link → Share icon → <em>Add to Home Screen</em>.</div></div>
+                                <div class="step-item"><span class="step-num">3</span><div><strong>Desktop (Chrome/Edge):</strong> Click the install icon in the address bar.</div></div>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Laptop ↔ Phone Pairing</h3>
+                                <span class="badge-soft" id="lan-status-badge">Checking...</span>
+                            </div>
+                            <p class="card-desc" id="mobile-pairing-desc">Loading network pairing details...</p>
+                            <div class="pairing-box" id="pairing-box" style="display:none;">
+                                <code id="pairing-url-text"></code>
+                                <button class="btn-secondary-sm" id="btn-copy-pairing">Copy</button>
+                            </div>
+                            <div class="alert-tip" id="lan-host-tip" style="display:none;">
+                                Currently <code>HOST=127.0.0.1</code> in <code>.env</code> (local only). Change it to <code>HOST=0.0.0.0</code> and restart ZARA to connect from your phone on the same WiFi.
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h3>Cloud Deployment (Render Backend + Vercel Frontend)</h3>
+                            <span class="badge-soft">Deploy Ready</span>
+                        </div>
+                        <p class="card-desc">Deploy backend on <strong>Render</strong> (using <code>render.yaml</code>) and <code>frontend/</code> on <strong>Vercel</strong> (using <code>vercel.json</code>). Paste your Render backend URL below to connect this frontend live:</p>
+                        <div class="deploy-row">
+                            <input type="url" id="backend-url-input" class="field-input" placeholder="https://zara-ai-backend.onrender.com (leave empty for local)">
+                            <button class="btn-primary-sm" id="btn-save-backend-url">Save &amp; Reconnect</button>
+                        </div>
+                        <div class="setting-hint" id="backend-url-status"></div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h3>Connected AI Agent Tools</h3>
+                            <span class="count-pill-lg" id="tools-total-count">— tools</span>
+                        </div>
+                        <div class="tools-catalog" id="tools-catalog">
+                            <div class="empty-state">Loading registered tools...</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 6: SETTINGS ==================== -->
+            <section class="view" id="view-settings" data-view="settings">
+                <div class="view-scroll">
+                    <div class="section-intro">
+                        <div>
+                            <h2>Settings</h2>
+                            <p>Configure AI brain, voice engine, security rules, and theme</p>
+                        </div>
+                    </div>
+
+                    <div class="settings-grid">
+                        <div class="card">
+                            <div class="card-header"><h3>AI Brain Provider</h3></div>
+                            <div class="setting-group">
+                                <label class="setting-label" for="setting-provider">Active Provider (switches live)</label>
+                                <div class="provider-row">
+                                    <select id="setting-provider" class="field-input">
+                                        <option value="openrouter">OpenRouter</option>
+                                        <option value="gemini">Google Gemini</option>
+                                        <option value="openai">OpenAI</option>
+                                        <option value="ollama">Ollama (Local)</option>
+                                    </select>
+                                    <button class="btn-secondary-sm" id="btn-apply-provider">Switch</button>
+                                </div>
+                                <div class="setting-hint" id="provider-switch-feedback"></div>
+                                <div class="providers-health-list" id="providers-health-list"></div>
+                            </div>
+
+                            <div class="setting-group">
+                                <label class="setting-label" for="setting-theme">Appearance Theme</label>
+                                <select id="setting-theme" class="field-input">
+                                    <option value="dark">Obsidian Cyan (Default)</option>
+                                    <option value="midnight">Midnight Indigo</option>
+                                    <option value="emerald">Studio Emerald</option>
+                                    <option value="amber">Graphite Amber</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header"><h3>Voice &amp; Neural Speech</h3></div>
+                            <div class="setting-toggle">
+                                <input type="checkbox" id="setting-voice" checked>
+                                <label for="setting-voice">Enable Voice Engine</label>
+                            </div>
+                            <div class="setting-toggle">
+                                <input type="checkbox" id="setting-auto-speak" checked>
+                                <label for="setting-auto-speak">Auto-Speak Responses</label>
+                            </div>
+                            <div class="setting-toggle">
+                                <input type="checkbox" id="setting-wakeword" checked>
+                                <label for="setting-wakeword">Wake Word Detection ("Zara")</label>
+                            </div>
+                            <div class="voice-provider-info" id="voice-provider-info">Detecting voice provider...</div>
+
+                            <div class="setting-group">
+                                <label class="setting-label" for="setting-tts-voice">Change Voice (Hindi / English · Male &amp; Female)</label>
+                                <select id="setting-tts-voice" class="field-input">
+                                    <option value="en-IN-NeerjaNeural">Neerja — Indian English / Hinglish (Female)</option>
+                                    <option value="en-IN-PrabhatNeural">Prabhat — Indian English / Hinglish (Male)</option>
+                                    <option value="hi-IN-SwaraNeural">Swara — Hindi Natural (Female)</option>
+                                    <option value="hi-IN-MadhurNeural">Madhur — Hindi Natural (Male)</option>
+                                    <option value="en-US-AriaNeural">Aria — US English Warm (Female)</option>
+                                    <option value="en-US-GuyNeural">Guy — US English Clear (Male)</option>
+                                    <option value="en-GB-SoniaNeural">Sonia — British English (Female)</option>
+                                    <option value="en-GB-RyanNeural">Ryan — British English (Male)</option>
+                                </select>
+                                <div class="setting-hint" id="voice-change-feedback"></div>
+                            </div>
+
+                            <div class="setting-group">
+                                <label class="setting-label">Speech Rate <span class="setting-value" id="speech-rate-value">1.0x</span></label>
+                                <input type="range" id="setting-speech-rate" min="0.5" max="2" step="0.1" value="1">
+                            </div>
+                            <div class="setting-group">
+                                <label class="setting-label">Volume <span class="setting-value" id="volume-value">100%</span></label>
+                                <input type="range" id="setting-volume" min="0" max="1" step="0.05" value="1">
+                            </div>
+                            <div class="setting-group">
+                                <label class="setting-label" for="setting-language">Language</label>
+                                <select id="setting-language" class="field-input">
+                                    <option value="en-IN" selected>English (India) / Hinglish</option>
+                                    <option value="en-US">English (US)</option>
+                                    <option value="hi-IN">Hindi</option>
+                                </select>
+                            </div>
+                            <button class="btn-secondary" id="btn-test-voice">🔊 Test Neural Voice</button>
+                            <div class="voice-test-result" id="voice-test-result"></div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Install ZARA Mobile App</h3>
+                                <span class="badge-soft">PWA</span>
+                            </div>
+                            <p class="card-desc">Install ZARA on your Android, iPhone, or Laptop home screen so it opens like a native app in full screen.</p>
+                            <button class="btn-primary-sm" id="btn-install-pwa-settings">📲 Install App</button>
+                            <div class="setting-hint" style="margin-top:8px;">
+                                Android Chrome: <strong>⋮ → Install app</strong> · iPhone Safari: <strong>Share → Add to Home Screen</strong>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header"><h3>Safety &amp; Confirmations</h3></div>
+                            <p class="card-desc">Ask for explicit approval before executing potentially destructive or disruptive laptop actions.</p>
+                            <div class="setting-toggle">
+                                <input type="checkbox" id="setting-confirm-high" checked>
+                                <label for="setting-confirm-high">Confirm high-risk actions (delete, overwrite)</label>
+                            </div>
+                            <div class="setting-toggle">
+                                <input type="checkbox" id="setting-confirm-medium" checked>
+                                <label for="setting-confirm-medium">Confirm medium-risk actions (terminal, sleep, type)</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- ==================== Mobile Bottom Tab Bar ==================== -->
+        <nav class="mobile-tabbar" aria-label="Mobile navigation">
+            <button class="mob-tab active" data-view="command">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span>Chat</span>
+            </button>
+            <button class="mob-tab" data-view="team">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+                <span>Team</span>
+            </button>
+            <button class="mob-tab" data-view="control">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <span>Control</span>
+            </button>
+            <button class="mob-tab" data-view="tasks">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                <span>Tasks</span>
+            </button>
+            <button class="mob-tab" data-view="memory">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"/></svg>
+                <span>Brain</span>
+            </button>
+            <button class="mob-tab" data-view="mobile">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                <span>Live</span>
+            </button>
+            <button class="mob-tab" data-view="settings">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/></svg>
+                <span>More</span>
+            </button>
+        </nav>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.js?v=14"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/sw.js').catch(() => {});
+            });
+        }
+    </script>
+</body>
+</html>

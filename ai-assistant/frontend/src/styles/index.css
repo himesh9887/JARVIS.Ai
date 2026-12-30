@@ -1,0 +1,78 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background: #070a10;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Sleek, minimal dark scrollbars (replaces chunky white Windows scrollbars) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(34, 211, 238, 0.42);
+}
+
+/* Smooth glass card fade-in */
+@keyframes aura-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.aura-fade-up {
+  animation: aura-fade-up 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Styled range input */
+input[type='range'] {
+  accent-color: #22d3ee;
+}
+
+.aura-md p { margin-bottom: 0.65rem; line-height: 1.65; }
+.aura-md p:last-child { margin-bottom: 0; }
+.aura-md ul, .aura-md ol { margin: 0.45rem 0 0.7rem 1.25rem; }
+.aura-md ul { list-style-type: disc; }
+.aura-md ol { list-style-type: decimal; }
+.aura-md li { margin-bottom: 0.25rem; }
+.aura-md h1, .aura-md h2, .aura-md h3 { font-weight: 600; margin: 0.9rem 0 0.45rem; }
+.aura-md h1 { font-size: 1.25rem; }
+.aura-md h2 { font-size: 1.1rem; }
+.aura-md h3 { font-size: 0.98rem; }
+.aura-md a { color: #22d3ee; text-decoration: underline; }
+.aura-md table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.85rem; }
+.aura-md th, .aura-md td { border: 1px solid rgba(148, 163, 184, 0.25); padding: 0.45rem 0.65rem; text-align: left; }
+.aura-md th { background: rgba(148, 163, 184, 0.1); font-weight: 600; }
+.aura-md blockquote { border-left: 3px solid #22d3ee; padding-left: 0.8rem; opacity: 0.88; margin: 0.6rem 0; }
+.aura-md code:not(pre code) {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.84em;
+  background: rgba(148, 163, 184, 0.18);
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.3rem;
+}
+.aura-md pre {
+  background: #09090b;
+  color: #e4e4e7;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  overflow-x: auto;
+  margin: 0.7rem 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.aura-md pre code { font-family: 'JetBrains Mono', monospace; font-size: 0.82rem; }
