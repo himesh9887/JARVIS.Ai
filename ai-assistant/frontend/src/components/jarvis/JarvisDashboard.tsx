@@ -507,6 +507,7 @@ export default function JarvisDashboard({
     const next = !continuousVoice;
     setContinuousVoice(next);
     contRef.current = next;
+    try { localStorage.setItem('jarvis_talk_on', next ? '1' : '0'); } catch { /* ignore */ }
     void saveSettings({ continuous_voice: next });
     if (next) {
       startListening();
@@ -515,6 +516,34 @@ export default function JarvisDashboard({
       if (phase === 'listening') setPhase('standby');
     }
   }
+
+  // Keep Screen Wake Lock & auto-resume Talk On when returning from background/Recents until explicitly turned off
+  useEffect(() => {
+    let wakeLock: any = null;
+    const acquireWakeLock = async () => {
+      try {
+        if (continuousVoice && 'wakeLock' in navigator) {
+          wakeLock = await (navigator as any).wakeLock.request('screen');
+        }
+      } catch { /* ignore unsupported/background wakeLock */ }
+    };
+    if (continuousVoice) {
+      void acquireWakeLock();
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && contRef.current) {
+        void acquireWakeLock();
+        if (!recRef.current && phase !== 'speaking' && phase !== 'processing') {
+          startListening();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      try { wakeLock?.release?.(); } catch { /* ignore */ }
+    };
+  }, [continuousVoice, phase]);
 
   function onOrbClick() {
     if (phase === 'speaking') { stopPlayback(); startListening(); }
@@ -781,16 +810,16 @@ export default function JarvisDashboard({
 
             {/* Live Transcript Pill */}
             {(phase === 'listening' || phase === 'speaking' || partialText) && (
-              <div className="shrink-0 mx-4 md:mx-7 mb-2 max-w-4xl self-center w-[calc(100%-2rem)] md:w-[calc(100%-3.5rem)] flex items-center justify-between gap-2 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 backdrop-blur px-4 py-2 text-xs">
-                <span className="flex items-center gap-2 truncate">
-                  <span className={`w-2 h-2 rounded-full animate-pulse ${phase === 'listening' ? 'bg-emerald-400' : 'bg-cyan-300'}`} />
-                  <span className="truncate text-cyan-100">{partialText || (phase === 'speaking' ? 'Speaking... tap mic to interrupt' : 'Listening...')}</span>
+              <div className="shrink-0 mx-3 md:mx-7 mb-2 max-w-4xl self-center w-[calc(100%-1.5rem)] md:w-[calc(100%-3.5rem)] min-w-0 flex items-center justify-between gap-2 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 backdrop-blur px-3 sm:px-4 py-2 text-xs overflow-hidden">
+                <span className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className={`w-2 h-2 shrink-0 rounded-full animate-pulse ${phase === 'listening' ? 'bg-emerald-400' : 'bg-cyan-300'}`} />
+                  <span className="truncate min-w-0 text-cyan-100">{partialText || (phase === 'speaking' ? 'Speaking... tap mic to interrupt' : 'Listening...')}</span>
                 </span>
                 <div className="flex gap-1.5 shrink-0">
                   {phase === 'speaking' && (
                     <button onClick={() => { stopPlayback(); startListening(); }} className="rounded-lg bg-amber-500 text-zinc-950 font-semibold px-2.5 py-1 text-[11px]">Interrupt</button>
                   )}
-                  <button onClick={() => { setContinuousVoice(false); stopAllLocal(); setPhase('standby'); }} className="rounded-lg bg-white/10 hover:bg-white/20 px-2 py-1">
+                  <button onClick={() => { setContinuousVoice(false); contRef.current = false; try { localStorage.setItem('jarvis_talk_on', '0'); } catch {} stopAllLocal(); setPhase('standby'); }} className="rounded-lg bg-white/10 hover:bg-white/20 px-2 py-1">
                     <Square className="w-3 h-3" />
                   </button>
                 </div>
@@ -798,18 +827,18 @@ export default function JarvisDashboard({
             )}
 
             {/* Floating Modern Composer */}
-            <div className="shrink-0 px-4 md:px-7 py-3 border-t border-white/[0.06] bg-[#080c14]/85 backdrop-blur-xl">
-              <div className="max-w-4xl mx-auto flex items-center gap-2 rounded-2xl border border-white/10 focus-within:border-cyan-400/55 focus-within:shadow-[0_0_24px_rgba(34,211,238,0.12)] bg-[#0f1624] px-3 py-2 transition">
+            <div className="shrink-0 px-3 sm:px-4 md:px-7 py-2.5 sm:py-3 border-t border-white/[0.06] bg-[#080c14]/85 backdrop-blur-xl">
+              <div className="max-w-4xl w-full min-w-0 mx-auto flex items-end gap-1.5 sm:gap-2 rounded-2xl border border-white/10 focus-within:border-cyan-400/55 focus-within:shadow-[0_0_24px_rgba(34,211,238,0.12)] bg-[#0f1624] px-2.5 sm:px-3 py-2 transition">
                 <button
                   onClick={onOrbClick}
-                  className={`p-2 rounded-xl transition ${phase === 'listening' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40 animate-pulse' : 'text-slate-400 hover:bg-white/[0.07] hover:text-cyan-300'}`}
+                  className={`shrink-0 p-2 rounded-xl transition ${phase === 'listening' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40 animate-pulse' : 'text-slate-400 hover:bg-white/[0.07] hover:text-cyan-300'}`}
                   title={phase === 'listening' ? 'Stop listening' : 'Speak command'}
                 >
                   {phase === 'listening' ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                 </button>
                 <button
                   onClick={toggleHandsFree}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium border transition shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-2 sm:px-2.5 py-1.5 text-[11px] font-medium border transition shrink-0 ${
                     continuousVoice
                       ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
                       : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-cyan-300 hover:border-cyan-400/35'
@@ -819,18 +848,18 @@ export default function JarvisDashboard({
                   <span className={`w-1.5 h-1.5 rounded-full ${continuousVoice ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
                   <span className="hidden sm:inline">{continuousVoice ? 'Talk On' : 'Hands-Free'}</span>
                 </button>
-                <input
-                  type="text"
+                <textarea
+                  rows={1}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') executeCommand(undefined, true); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); executeCommand(undefined, true); } }}
                   placeholder={phase === 'listening' ? 'Listening... boliye' : 'Type or speak command...'}
-                  className="flex-1 bg-transparent outline-none text-sm text-white placeholder:text-slate-500"
+                  className="flex-1 min-w-0 w-full resize-none bg-transparent outline-none text-sm text-white placeholder:text-slate-500 py-1.5 max-h-24 overflow-y-auto leading-snug"
                 />
-                <span className="hidden sm:inline text-[10px] font-mono text-slate-600 pr-1">Enter ↵</span>
+                <span className="hidden sm:inline shrink-0 text-[10px] font-mono text-slate-600 pr-1 pb-2">Enter ↵</span>
                 <button
                   onClick={() => executeCommand(undefined, true)}
-                  className="p-2.5 rounded-xl bg-gradient-to-br from-cyan-400 to-sky-400 hover:from-cyan-300 hover:to-sky-300 text-zinc-950 shadow-md shadow-cyan-500/20 transition"
+                  className="shrink-0 p-2.5 rounded-xl bg-gradient-to-br from-cyan-400 to-sky-400 hover:from-cyan-300 hover:to-sky-300 text-zinc-950 shadow-md shadow-cyan-500/20 transition"
                   title="Send"
                 >
                   <Send className="w-4 h-4" />

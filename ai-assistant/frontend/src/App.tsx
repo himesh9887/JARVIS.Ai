@@ -34,7 +34,7 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile>({});
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
-  const [view, setView] = useState<AppView>('chat');
+  const [view, setView] = useState<AppView>('jarvis');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [savedOnly, setSavedOnly] = useState(false);
