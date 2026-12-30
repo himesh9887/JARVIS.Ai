@@ -152,6 +152,7 @@ export type AppView =
   | 'agents'
   | 'memory'
   | 'projects'
+  | 'profile'
   | 'settings'
   | 'history'
   | 'admin';

@@ -3,7 +3,7 @@ import {
   Sparkles, Plus, Search, MessageSquare, Bookmark, FolderOpen, Play, Image as ImageIcon,
   Brain, Shield, Settings, LogOut, Send, Square, Globe, Paperclip, Mic, Sun, Moon,
   Copy, ThumbsUp, ThumbsDown, Volume2, Trash2, Download, Menu, X, RotateCcw,
-  Radio, Code2, BarChart3, CalendarCheck, GraduationCap, FolderPlus, Share2, Pencil, FileText, Cpu, Youtube, History, Eye,
+  Radio, Code2, BarChart3, CalendarCheck, GraduationCap, FolderPlus, Share2, Pencil, FileText, Cpu, Youtube, History, Eye, User as UserIcon,
 } from 'lucide-react';
 import { api, streamChat, synthesizeTts } from './services/api';
 import { speakWithBrowserVoice } from './utils/browserVoice';
@@ -19,6 +19,7 @@ import ResearchView from './components/ResearchView';
 import PersonalAssistantView from './components/PersonalAssistantView';
 import EducationView from './components/EducationView';
 import JarvisDashboard from './components/jarvis/JarvisDashboard';
+import ProfileView from './components/ProfileView';
 import { LibraryPanel, AgentsPanel, ImagesPanel, MemoryPanel, ProjectsPanel, SettingsPanel } from './components/WorkspacePanels';
 
 const SUGGESTED_PROMPTS = [
@@ -669,15 +670,16 @@ export default function App() {
           {navBtn('projects', 'Projects', FolderPlus)}
           {navBtn('memory', 'Memory', Brain)}
           {(user.role === 'admin' || user.role === 'superadmin') && navBtn('admin', 'Admin Panel', Shield)}
+          {navBtn('profile', 'Profile', UserIcon)}
           {navBtn('settings', 'Settings', Settings)}
           {navBtn('history', 'History', History)}
         </div>
 
         <div className={`p-3 border-t flex items-center justify-between gap-2 ${dark ? 'border-zinc-800/80' : 'border-zinc-200'}`}>
-          <div className="min-w-0">
+          <button onClick={() => { setView('profile'); setSidebarOpen(false); }} className="min-w-0 text-left hover:opacity-80 transition" title="Open Profile">
             <div className="text-xs font-semibold truncate">{user.display_name}</div>
             <div className="text-[10px] font-mono uppercase text-zinc-500">{user.plan} · {user.role}</div>
-          </div>
+          </button>
           <div className="flex items-center gap-1">
             <button onClick={() => setTheme(dark ? 'light' : 'dark')} className="p-1.5 rounded-lg hover:bg-zinc-800/40" title="Toggle theme">
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -948,6 +950,18 @@ export default function App() {
           </div>
         )}
         {view === 'admin' && <AdminView />}
+        {view === 'profile' && (
+          <ProfileView
+            user={user}
+            profile={profile}
+            onUpdated={(u, p) => {
+              setUser(u);
+              setProfile(p);
+            }}
+            onOpenMemory={() => setView('memory')}
+            onOpenSettings={() => setView('settings')}
+          />
+        )}
         {view === 'settings' && (
           <SettingsPanel
             user={user}
