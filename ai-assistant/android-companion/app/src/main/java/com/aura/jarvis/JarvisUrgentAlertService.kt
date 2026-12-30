@@ -233,6 +233,42 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {
             // Ignore transient network errors in background
         }
+
+        // Also poll scheduled reminders so phone rings & speaks even when locked
+        try {
+            val rUrl = URL("$apiBase/api/jarvis/reminders")
+            val rConn = (rUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 4000
+                setRequestProperty("x-session-token", token)
+            }
+            if (rConn.responseCode in 200..299) {
+                val body = rConn.inputStream.bufferedReader().readText()
+                val json = JSONObject(body)
+                val arr = json.optJSONArray("reminders")
+                if (arr != null) {
+                    val seen = prefs.getStringSet(KEY_SEEN_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+                    val now = System.currentTimeMillis()
+                    var changed = false
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id")
+                        val dueAt = item.optLong("due_at_ms", Long.MAX_VALUE)
+                        if (id.isNotBlank() && dueAt <= now + 1500L && !seen.contains(id)) {
+                            seen.add(id)
+                            changed = true
+                            val msg = item.optString("message", "Scheduled Reminder")
+                            handler.post { triggerUrgentAlarm(id, "JARVIS Reminder", msg) }
+                        }
+                    }
+                    if (changed) {
+                        prefs.edit().putStringSet(KEY_SEEN_IDS, seen.toList().takeLast(50).toSet()).apply()
+                    }
+                }
+            }
+            rConn.disconnect()
+        } catch (_: Exception) {}
     }
 
     private fun triggerUrgentAlarm(alertId: String, sender: String, message: String) {

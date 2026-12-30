@@ -257,6 +257,10 @@ export const api = {
   jarvisWhatsappAvailability: () => json<{ busy: boolean; note: string }>('/api/jarvis/whatsapp/availability'),
   jarvisWhatsappSetAvailability: (busy: boolean, note: string) =>
     json<{ ok: boolean; busy: boolean; note: string }>('/api/jarvis/whatsapp/availability', opts('POST', { busy, note })),
+  jarvisReminders: () =>
+    json<{ reminders: Array<{ id: string; message: string; contact_name: string; phone: string; due_at_ms: number; delay_seconds: number }> }>('/api/jarvis/reminders'),
+  jarvisAckReminder: (id?: string) =>
+    json<{ ok: boolean; reminders: Array<any> }>('/api/jarvis/reminders/ack', opts('POST', { id })),
   jarvisHubConnections: () => json<{ connections: any[] }>('/api/jarvis/hub/connections'),
   jarvisHubSaveConnection: (payload: Record<string, unknown>) => json<any>('/api/jarvis/hub/connections', opts('POST', payload)),
   jarvisHubDisconnect: (provider: string) => json<any>(`/api/jarvis/hub/connections/${provider}`, opts('DELETE')),

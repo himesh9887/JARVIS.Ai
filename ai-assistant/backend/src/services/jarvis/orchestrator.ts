@@ -19,6 +19,7 @@ import {
   sendDirectWhatsAppViaBaileys,
   setUserLiveAvailability,
 } from './whatsappBridge.js';
+import { createReminder, parseReminderCommand } from './reminders.js';
 import { generateProjectDocumentationPdf } from './pdfDocs.js';
 import { getOrderPlatformMeta, parseOrderCommand, runOrderAssistant } from './orderAssistant.js';
 import { parseMobileOperatorIntent } from './mobileOperator.js';
@@ -743,6 +744,18 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       : 'Theek hai! Busy mode hata diya gaya hai aur memory update kar di hai — ab WhatsApp par normal replies jayenge.';
     db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
     logStep(runId, 'core', 'completed', updated.busy ? 'Live Busy Status Saved' : 'Live Busy Status Cleared', updated.note);
+    unregisterRun(runId);
+    return getJarvisRun(userId, runId);
+  }
+
+  const reminderCmd = parseReminderCommand(opts.prompt, userId);
+  if (reminderCmd) {
+    const rem = createReminder(userId, reminderCmd);
+    const dueTimeStr = new Date(rem.due_at_ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+    const reply = `Done! Maine **${reminderCmd.humanDelay}** baad (${dueTimeStr} IST) ka reminder set kar diya hai: **"${rem.message}"**. Time hote hi main ring, alert aur bolkar yaad dila dunga!`;
+    db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+      .run(reply, JSON.stringify({ client_action: { type: 'schedule_reminder', reminder: rem } }), runId);
+    logStep(runId, 'core', 'completed', `Reminder set (${reminderCmd.humanDelay})`, rem.message);
     unregisterRun(runId);
     return getJarvisRun(userId, runId);
   }

@@ -84,6 +84,7 @@ export default function JarvisDashboard({
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [waPending, setWaPending] = useState(0);
   const [urgentAlerts, setUrgentAlerts] = useState<Array<{ id: string; sender_name: string; sender_phone: string; message: string; created_at: string }>>([]);
+  const [dueReminders, setDueReminders] = useState<Array<{ id: string; message: string; contact_name: string; phone: string; due_at_ms: number }>>([]);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -122,6 +123,7 @@ export default function JarvisDashboard({
   const contRef = useRef(false);
   const chatRef = useRef<ChatEntry[]>([]);
   const announcedUrgentRef = useRef<Set<string>>(new Set());
+  const announcedReminderRef = useRef<Set<string>>(new Set());
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => { contRef.current = continuousVoice; }, [continuousVoice]);
@@ -260,9 +262,31 @@ export default function JarvisDashboard({
     }
   }
 
+  async function checkDueReminders() {
+    try {
+      const res = await api.jarvisReminders();
+      const now = Date.now();
+      const due = (res?.reminders || []).filter((r) => r.due_at_ms <= now + 1500);
+      setDueReminders(due);
+      for (const rem of due) {
+        if (rem?.id && !announcedReminderRef.current.has(rem.id)) {
+          announcedReminderRef.current.add(rem.id);
+          playUrgentChime();
+          void speakText(`${firstName}, aapka reminder hai! Time ho gaya hai — ${rem.message}`);
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification('⏰ JARVIS Reminder', { body: rem.message });
+          }
+        }
+      }
+    } catch {
+      // ignore transient poll failures
+    }
+  }
+
   useEffect(() => {
     loadAll();
     void checkUrgentAlerts();
+    void checkDueReminders();
     try {
       const token = localStorage.getItem('aura_session_token') || '';
       const apiBase = ((import.meta as any).env?.VITE_API_BASE || window.location.origin).replace(/\/+$/, '');
@@ -276,6 +300,7 @@ export default function JarvisDashboard({
     }, 10000);
     const urgentTimer = setInterval(() => {
       void checkUrgentAlerts();
+      void checkDueReminders();
     }, 5000);
     return () => {
       clearInterval(timer);
@@ -641,6 +666,10 @@ export default function JarvisDashboard({
         } else {
           setTab('mobile');
         }
+      } else if ((action as any)?.type === 'schedule_reminder' && (action as any)?.reminder?.id) {
+        const rem = (action as any).reminder;
+        const ms = Math.max(1000, Number(rem.due_at_ms) - Date.now());
+        setTimeout(() => { void checkDueReminders(); }, Math.min(ms, 24 * 3600 * 1000));
       } else if (action?.type === 'mobile_settings') {
         const isAndroid = /Android/i.test(navigator.userAgent);
         if (isAndroid) {
@@ -995,6 +1024,43 @@ export default function JarvisDashboard({
                   className="rounded-lg bg-rose-500/30 hover:bg-rose-500/50 border border-rose-400/50 px-2.5 py-1.5 font-semibold text-white"
                 >
                   Dismiss
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {dueReminders.length > 0 && (
+        <div className="mx-3 sm:mx-5 mt-3 space-y-2">
+          {dueReminders.map((rem) => (
+            <div key={rem.id} className="aura-fade-up flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-2xl border border-amber-400/60 bg-gradient-to-r from-amber-950/90 via-orange-950/80 to-amber-950/90 px-4 py-3 text-xs text-amber-100 shadow-lg">
+              <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                <AlertCircle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-bold text-amber-200">⏰ REMINDER — Time Ho Gaya Hai!</div>
+                  <div className="text-amber-100/95 break-words mt-0.5">{rem.message}</div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {rem.phone && (
+                  <a
+                    href={`tel:+${rem.phone.replace(/[^\d]/g, '')}`}
+                    className="rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 px-2.5 py-1.5 font-semibold text-emerald-100"
+                  >
+                    Call {rem.contact_name || 'Now'}
+                  </a>
+                )}
+                <button
+                  onClick={async () => {
+                    try {
+                      await api.jarvisAckReminder(rem.id);
+                    } catch {}
+                    setDueReminders((prev) => prev.filter((x) => x.id !== rem.id));
+                  }}
+                  className="rounded-lg bg-amber-500/30 hover:bg-amber-500/50 border border-amber-400/50 px-2.5 py-1.5 font-semibold text-white"
+                >
+                  Done / Dismiss
                 </button>
               </div>
             </div>

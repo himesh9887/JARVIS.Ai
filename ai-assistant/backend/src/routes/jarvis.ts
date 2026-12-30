@@ -22,6 +22,7 @@ import { checkSingleMonitor, collectSystemMetrics } from '../services/jarvis/sys
 import { analyzeScreenImage, isVisionConfigured } from '../services/jarvis/screenAnalyzer.js';
 import { isHomeAssistantConfigured, sendSmartDeviceCommand } from '../services/jarvis/smartHome.js';
 import { getAgentRosterWithStatus, getJarvisRun, runJarvisOrchestrator } from '../services/jarvis/orchestrator.js';
+import { ackReminder, listReminders } from '../services/jarvis/reminders.js';
 import { executeWorkflow } from '../services/jarvis/automationEngine.js';
 import {
   addProtectedChat,
@@ -772,6 +773,15 @@ jarvisRouter.post('/whatsapp/availability', (req, res) => {
   const busy = Boolean(req.body?.busy);
   const note = typeof req.body?.note === 'string' ? req.body.note : '';
   res.json({ ok: true, ...setUserLiveAvailability(req.user!.id, busy, note) });
+});
+
+jarvisRouter.get('/reminders', (req, res) => {
+  res.json({ reminders: listReminders(req.user!.id) });
+});
+
+jarvisRouter.post('/reminders/ack', (req, res) => {
+  const id = typeof req.body?.id === 'string' ? req.body.id : undefined;
+  res.json({ ok: true, reminders: ackReminder(req.user!.id, id) });
 });
 
 // ---- Connected Platforms Hub (Gmail, Google Calendar, LinkedIn, Facebook) ----
