@@ -453,6 +453,57 @@ export default function JarvisMobileOperatorPanel({
             Android Notification Listener Consent (Optional)
           </label>
         </div>
+        <div className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="space-y-0.5 min-w-0">
+            <div className="font-semibold text-rose-200">Lock-Screen Urgent Ring &amp; Voice Guard</div>
+            <div className="text-[11px] text-slate-300">
+              Phone lock hone ya JARVIS band hone par bhi urgent WhatsApp call/message aane par loud ring, vibrate aur Hindi voice alert bajata hai (Android Companion App).
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              onClick={() => {
+                if (window.AuraAndroidBridge?.startUrgentGuardService) {
+                  window.AuraAndroidBridge.startUrgentGuardService();
+                  setPermNotice('Lock-Screen Urgent Guard background service chalu ho gayi hai!');
+                } else {
+                  setPermNotice('Lock-Screen background ring ke liye Android Companion App (APK) install karke Notification Access allow karein.');
+                }
+              }}
+              className="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 px-2.5 py-1.5 font-semibold text-emerald-200"
+            >
+              Start Guard
+            </button>
+            <button
+              onClick={() => {
+                if (window.AuraAndroidBridge?.openNotificationListenerSettings) {
+                  window.AuraAndroidBridge.openNotificationListenerSettings();
+                } else {
+                  setPermNotice('Android Companion App mein Notification Access settings khulengi.');
+                }
+              }}
+              className="rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 px-2.5 py-1.5 font-semibold text-amber-200"
+            >
+              Notification Access
+            </button>
+            <button
+              onClick={() => {
+                if (window.AuraAndroidBridge?.triggerTestUrgentRing) {
+                  window.AuraAndroidBridge.triggerTestUrgentRing('Priyanshi', 'Urgent call karo, baat karni hai!');
+                  setPermNotice('Test Urgent Ring + Voice Alert trigger kar diya gaya hai.');
+                } else {
+                  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                    navigator.vibrate([400, 150, 400]);
+                  }
+                  setPermNotice('Browser test vibrate triggered! Full lock-screen ring ke liye Android Companion App use karein.');
+                }
+              }}
+              className="rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 px-2.5 py-1.5 font-semibold text-rose-100"
+            >
+              Test Urgent Ring
+            </button>
+          </div>
+        </div>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {mobileFlows.map((f) => (
             <div key={f.id} className="rounded-xl border border-white/[0.07] bg-[#080c14]/90 p-3 space-y-1.5">

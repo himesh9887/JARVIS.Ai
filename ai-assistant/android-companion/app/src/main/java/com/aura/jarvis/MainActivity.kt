@@ -322,5 +322,59 @@ class MainActivity : AppCompatActivity() {
         fun openNotificationListenerSettings() {
             ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
+
+        @JavascriptInterface
+        fun syncUrgentGuardSession(apiBase: String, token: String, userName: String) {
+            val prefs = ctx.getSharedPreferences(JarvisUrgentAlertService.PREFS, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(JarvisUrgentAlertService.KEY_API_BASE, apiBase.trim().trimEnd('/'))
+                .putString(JarvisUrgentAlertService.KEY_TOKEN, token.trim())
+                .putString(JarvisUrgentAlertService.KEY_USER_NAME, userName.trim().ifBlank { "Himesh" })
+                .putBoolean(JarvisUrgentAlertService.KEY_ENABLED, true)
+                .apply()
+            startUrgentGuardService()
+        }
+
+        @JavascriptInterface
+        fun startUrgentGuardService(): Boolean {
+            val prefs = ctx.getSharedPreferences(JarvisUrgentAlertService.PREFS, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(JarvisUrgentAlertService.KEY_ENABLED, true).apply()
+            val svc = Intent(ctx, JarvisUrgentAlertService::class.java).apply {
+                action = JarvisUrgentAlertService.ACTION_START
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(svc)
+            } else {
+                ctx.startService(svc)
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun stopUrgentGuardService(): Boolean {
+            val prefs = ctx.getSharedPreferences(JarvisUrgentAlertService.PREFS, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(JarvisUrgentAlertService.KEY_ENABLED, false).apply()
+            ctx.stopService(Intent(ctx, JarvisUrgentAlertService::class.java))
+            return true
+        }
+
+        @JavascriptInterface
+        fun isUrgentGuardRunning(): Boolean = JarvisUrgentAlertService.isRunning
+
+        @JavascriptInterface
+        fun triggerTestUrgentRing(senderName: String, message: String): Boolean {
+            val svc = Intent(ctx, JarvisUrgentAlertService::class.java).apply {
+                action = JarvisUrgentAlertService.ACTION_TRIGGER_URGENT
+                putExtra(JarvisUrgentAlertService.EXTRA_SENDER, senderName.ifBlank { "Test Contact" })
+                putExtra(JarvisUrgentAlertService.EXTRA_MESSAGE, message.ifBlank { "Urgent baat karni hai, please call karo!" })
+                putExtra(JarvisUrgentAlertService.EXTRA_ALERT_ID, "test_${System.currentTimeMillis()}")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(svc)
+            } else {
+                ctx.startService(svc)
+            }
+            return true
+        }
     }
 }

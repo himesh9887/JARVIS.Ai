@@ -17,8 +17,8 @@ import { callDesktopAgent } from './desktopBridge.js';
 export function isUrgentWhatsAppMessage(text: string): boolean {
   const raw = String(text || '');
   return (
-    /\b(urgent|emergency|asap|very\s+important|call\s+me|call\s+karo|call\s+kar|baat\s+karni\s+hai|baat\s+karna\s+hai|zaroori|jaruri|turant|fatafat|hospital|accident)\b/i.test(raw) ||
-    /अर्जेंट|जरूरी|तुरंत|इमरजेंसी|बात\s*करनी\s*है|कॉल\s*करो/.test(raw)
+    /\b(urgent|emergency|asap|very\s+important|call\s+me|call\s+karo|call\s+kariye|call\s+kar|phone\s+uthao|phone\s+karo|baat\s+karni\s+hai|baat\s+karna\s+hai|baat\s+karo|zaroori|jaruri|turant|fatafat|jaldi\s+call|hospital|accident|help\s+me)\b/i.test(raw) ||
+    /अर्जेंट|जरूरी|तुरंत|इमरजेंसी|बात\s*करनी\s*है|बात\s*करो|कॉल\s*करो|कॉल\s*करिए|कॉल\s*कर|फोन\s*उठाओ|जल्दी\s*बात/.test(raw)
   );
 }
 

@@ -81,6 +81,7 @@ export default function JarvisDashboard({
   const [memoryCount, setMemoryCount] = useState(0);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [waPending, setWaPending] = useState(0);
+  const [urgentAlerts, setUrgentAlerts] = useState<Array<{ id: string; sender_name: string; sender_phone: string; message: string; created_at: string }>>([]);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -118,6 +119,7 @@ export default function JarvisDashboard({
   const rafRef = useRef<number | null>(null);
   const contRef = useRef(false);
   const chatRef = useRef<ChatEntry[]>([]);
+  const announcedUrgentRef = useRef<Set<string>>(new Set());
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => { contRef.current = continuousVoice; }, [continuousVoice]);
@@ -207,14 +209,75 @@ export default function JarvisDashboard({
     });
   }
 
+  function playUrgentChime() {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([500, 180, 500, 180, 700]);
+      }
+      const AC = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const times = [0, 0.28, 0.56];
+      times.forEach((offset) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(880, ctx.currentTime + offset);
+        osc.frequency.setValueAtTime(1174, ctx.currentTime + offset + 0.1);
+        gain.gain.setValueAtTime(0.28, ctx.currentTime + offset);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + offset + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + offset);
+        osc.stop(ctx.currentTime + offset + 0.25);
+      });
+      setTimeout(() => ctx.close().catch(() => {}), 1400);
+    } catch {
+      // ignore audio context restrictions
+    }
+  }
+
+  async function checkUrgentAlerts() {
+    try {
+      const res = await api.jarvisWhatsappUrgent();
+      const list = Array.isArray(res?.alerts) ? res.alerts : [];
+      setUrgentAlerts(list);
+      for (const al of list) {
+        if (al?.id && !announcedUrgentRef.current.has(al.id)) {
+          announcedUrgentRef.current.add(al.id);
+          playUrgentChime();
+          const sender = al.sender_name || al.sender_phone || 'Kisi';
+          void speakText(`${firstName}, ${sender} ka urgent message aaya hai. Unko aapse urgent kaam hai, please baat karo. Message: ${String(al.message || '').slice(0, 120)}`);
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification(`🚨 URGENT: ${sender}`, { body: al.message });
+          }
+        }
+      }
+    } catch {
+      // ignore transient poll failures
+    }
+  }
+
   useEffect(() => {
     loadAll();
+    void checkUrgentAlerts();
+    try {
+      const token = localStorage.getItem('aura_session_token') || '';
+      const apiBase = ((import.meta as any).env?.VITE_API_BASE || window.location.origin).replace(/\/+$/, '');
+      (window as any).AuraAndroidBridge?.syncUrgentGuardSession?.(apiBase, token, firstName);
+    } catch {
+      // ignore non-Android platforms
+    }
     const timer = setInterval(() => {
       api.jarvisMetrics().then((m) => m?.metrics && setMetrics(m.metrics)).catch(() => {});
       api.jarvisWhatsappStatus().then((w) => setWaPending(w.pendingCount || 0)).catch(() => {});
     }, 10000);
+    const urgentTimer = setInterval(() => {
+      void checkUrgentAlerts();
+    }, 5000);
     return () => {
       clearInterval(timer);
+      clearInterval(urgentTimer);
       stopAllLocal();
     };
   }, []);
@@ -855,6 +918,57 @@ export default function JarvisDashboard({
           </button>
         </div>
       </div>
+
+      {urgentAlerts.length > 0 && (
+        <div className="mx-3 sm:mx-5 mt-3 space-y-2">
+          {urgentAlerts.map((al) => (
+            <div key={al.id} className="aura-fade-up flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-2xl border border-rose-500/60 bg-gradient-to-r from-rose-950/90 via-red-950/80 to-rose-950/90 px-4 py-3 text-xs text-rose-100 shadow-lg shadow-rose-950/50 animate-pulse">
+              <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-bold text-rose-200">
+                    URGENT WHATSAPP ALERT — {al.sender_name || al.sender_phone} (+{al.sender_phone})
+                  </div>
+                  <div className="text-rose-100/90 break-words mt-0.5">"{al.message}"</div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {al.sender_phone && (
+                  <a
+                    href={`tel:+${al.sender_phone.replace(/[^\d]/g, '')}`}
+                    className="rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 px-2.5 py-1.5 font-semibold text-emerald-100"
+                  >
+                    Call Now
+                  </a>
+                )}
+                {al.sender_phone && (
+                  <a
+                    href={`https://wa.me/${al.sender_phone.replace(/[^\d]/g, '')}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/50 px-2.5 py-1.5 font-semibold text-cyan-100"
+                  >
+                    Open WhatsApp
+                  </a>
+                )}
+                <button
+                  onClick={async () => {
+                    try {
+                      const res = await api.jarvisWhatsappAckUrgent(al.id);
+                      setUrgentAlerts(res.alerts || []);
+                    } catch {
+                      setUrgentAlerts((prev) => prev.filter((x) => x.id !== al.id));
+                    }
+                  }}
+                  className="rounded-lg bg-rose-500/30 hover:bg-rose-500/50 border border-rose-400/50 px-2.5 py-1.5 font-semibold text-white"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {notice && (
         <div className="mx-5 mt-3 aura-fade-up flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">

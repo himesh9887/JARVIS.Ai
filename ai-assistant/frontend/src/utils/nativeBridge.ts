@@ -43,6 +43,11 @@ export interface AuraAndroidBridgeInterface {
   getStorageInfo?: () => string;
   isNotificationListenerEnabled?: () => boolean;
   openNotificationListenerSettings?: () => void;
+  syncUrgentGuardSession?: (apiBase: string, token: string, userName: string) => void;
+  startUrgentGuardService?: () => boolean;
+  stopUrgentGuardService?: () => boolean;
+  isUrgentGuardRunning?: () => boolean;
+  triggerTestUrgentRing?: (senderName: string, message: string) => boolean;
 }
 
 declare global {
