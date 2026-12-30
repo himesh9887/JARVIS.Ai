@@ -554,6 +554,23 @@ export function hireSpecialistForPrompt(prompt: string, forcedAgentId?: string, 
   ) {
     return { primaryAgentId: 'docs', secondaryAgents: ['docs'], reason: 'Detected PDF project documentation request' };
   }
+  // Phone call, Wi-Fi/Hotspot, or direct IST Time/Date -> Desktop/Device Agent
+  if (
+    /\b(call|dial|phone\s+laga|call\s+kar|call\s+kr)\b/i.test(p) ||
+    /कॉल\s*(?:कर|लगा|करो)/.test(prompt) ||
+    /\b(wifi|wi-fi|hotspot)\b/i.test(p) ||
+    /वाई-फाई|वाईफाई|हॉटस्पॉट/.test(prompt) ||
+    /\b(what\s+time|current\s+time|time\s+kya\s+hua|kitne\s+baje|aaj\s+ki\s+date|today.?s\s+date)\b/i.test(p) ||
+    /टाइम\s*क्या|कितने\s*बजे|आज\s*की\s*तारीख/.test(prompt)
+  ) {
+    return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: 'Device call / connectivity / IST time command' };
+  }
+
+  // Explicit Google Search -> open_tab directly
+  if (/\bgoogle\s+(?:pe|per|par|pr|on)?\s*search\b|\bsearch\s+.+\s+on\s+google\b/i.test(p) || /गूगल\s*(?:पर|पे)\s*सर्च/.test(prompt)) {
+    return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: 'Google Search → Browser Tab' };
+  }
+
   if (parseOrderCommand(prompt, userId) || parseWhatsAppCommand(prompt) || resolveMediaRequest(prompt) || resolveQuickControl(prompt) || resolveOpenTarget(prompt)) {
     return { primaryAgentId: 'desktop', secondaryAgents: ['desktop'], reason: 'Detected order/WhatsApp/media/app/website command' };
   }
@@ -735,6 +752,76 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
           .run(orderRes.reply, JSON.stringify({ client_action: { type: 'open_tab', url: orderRes.url, label: orderRes.label } }), runId);
         logStep(runId, 'desktop', 'completed', `Order assistant: ${orderRes.label}`, orderRes.url, Date.now() - t0);
         writeAudit('jarvis.order.assistant', { userId, resource: orderIntent.platform, details: { items: orderIntent.items } });
+        return getJarvisRun(userId, runId);
+      }
+
+      // Exact IST Time & Date (never wrong on UTC cloud servers!)
+      if (
+        /\b(what\s+time|current\s+time|time\s+kya\s+hua|kitne\s+baje|aaj\s+ki\s+date|today.?s\s+date)\b/i.test(opts.prompt) ||
+        /टाइम\s*क्या|कितने\s*बजे|आज\s*की\s*तारीख/.test(opts.prompt)
+      ) {
+        const now = new Date();
+        const istTime = now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+        const istDate = now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        const reply = `Abhi **${istTime}** (IST) ho rahe hain — aaj **${istDate}** hai.`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      // Google Search -> open directly in browser tab
+      const googleMatch = opts.prompt.match(/(?:google\s+(?:pe|per|par|pr|on)?\s*(?:search\s*(?:kar|karo|kr)?\s*)?|search\s+)(.+?)(?:\s+on\s+google|\s+google\s+(?:pe|per|par|pr))?[.!?]*$/i);
+      if ((/\bgoogle\b/i.test(opts.prompt) && /\bsearch\b/i.test(opts.prompt) || /गूगल\s*(?:पर|पे)\s*सर्च/.test(opts.prompt)) && googleMatch?.[1]) {
+        const q = googleMatch[1].replace(/^(?:for|about|kar|karo|kr)\s+/i, '').trim();
+        const url = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+        await callDesktopAgent(userId, '/browser/open', { method: 'POST', permissionKey: 'openUrls', body: { url } });
+        const reply = `Google par **"${q}"** search kar diya hai!`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: 'open_tab', url, label: `Google: ${q}` } }), runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      // Mobile Wi-Fi / Hotspot settings (honest OS permission boundary + Android settings intent)
+      if (/\b(wifi|wi-fi|hotspot)\b/i.test(opts.prompt) || /वाई-फाई|वाईफाई|हॉटस्पॉट/.test(opts.prompt)) {
+        const isHotspot = /\bhotspot\b|हॉटस्पॉट/i.test(opts.prompt);
+        const reply = isHotspot
+          ? 'Browser/PWA se phone ka **Hotspot** direct toggle karna Android security block karta hai — main phone ki Settings khol raha hoon, aap 1 tap mein on/off kar sakte hain.'
+          : 'Browser/PWA se phone ka **Wi-Fi** direct toggle karna Android security block karta hai — main Wi-Fi Settings khol raha hoon, aap 1 tap mein on/off kar sakte hain.';
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: 'mobile_settings', setting: isHotspot ? 'hotspot' : 'wifi' } }), runId);
+        return getJarvisRun(userId, runId);
+      }
+
+      // Phone Call -> number OR saved WhatsApp contact OR Android Contact Picker
+      if (/\b(call|dial|phone\s+laga|call\s+kar|call\s+kr)\b/i.test(opts.prompt) || /कॉल\s*(?:कर|लगा|करो)/.test(opts.prompt)) {
+        const numMatch = opts.prompt.match(/(?:\+?91[\s-]?|0)?(\d[\d\s-]{8,13}\d)\b/);
+        let phone = numMatch ? numMatch[1].replace(/[^\d]/g, '') : '';
+        if (phone.length === 11 && phone.startsWith('0')) phone = phone.slice(1);
+        let label = phone;
+        if (!phone) {
+          const nameGuess = opts.prompt
+            .replace(/\b(call|dial|phone|laga|lagao|kar|karo|kr|de|do|ko|please|jarvis)\b/gi, ' ')
+            .replace(/कॉल|करो|कर|लगाओ|लगा|को/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (nameGuess.length >= 2) {
+            const row = db.prepare('SELECT name, phone FROM jarvis_whatsapp_contacts WHERE user_id = ? AND lower(name) LIKE ? LIMIT 1')
+              .get(userId, `%${nameGuess.toLowerCase()}%`) as { name?: string; phone?: string } | undefined;
+            if (row?.phone) {
+              phone = row.phone.replace(/[^\d]/g, '');
+              label = row.name || nameGuess;
+            } else {
+              label = nameGuess;
+            }
+          }
+        }
+        const action = phone
+          ? { type: 'call_phone', phone: phone.length === 10 ? `+91${phone}` : `+${phone}`, label }
+          : { type: 'pick_contact_call', query: label || '' };
+        const reply = phone
+          ? `**${label}** (${action.phone}) par call dialer open kar raha hoon...`
+          : `**${label || 'Contact'}** ka number phone contacts se select karein, main turant call laga dunga.`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: action }), runId);
         return getJarvisRun(userId, runId);
       }
 
@@ -989,6 +1076,8 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     recentRuns.reverse();
 
     let systemPrompt = `${hired.directive}\n`;
+    const istNow = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
+    systemPrompt += `Current India Date & Time (IST): ${istNow}\n`;
     systemPrompt += `Hired role: ${hired.name} (${hired.role}) — Reason: ${decision.reason}.\n`;
     systemPrompt += `Style: ${style === 'concise' ? 'Short & natural (2-4 crisp sentences).' : style === 'detailed' ? 'Detailed and thorough.' : 'Balanced, clear, and human-friendly.'}\n`;
     systemPrompt += `Language: ${langRule}\n`;

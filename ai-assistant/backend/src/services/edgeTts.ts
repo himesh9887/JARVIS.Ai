@@ -24,7 +24,7 @@ export interface NeuralVoiceOption {
   };
 }
 
-export const DEFAULT_EDGE_FEMALE_VOICE = 'en-IN-NeerjaNeural';
+export const DEFAULT_EDGE_FEMALE_VOICE = 'hi-IN-SwaraNeural';
 export const FALLBACK_HINDI_FEMALE_VOICE = 'hi-IN-SwaraNeural';
 export const FALLBACK_HINDI_MALE_VOICE = 'hi-IN-MadhurNeural';
 

@@ -64,14 +64,14 @@ export function pickBestFemaleVoice(lang: 'en' | 'hi' | 'hinglish', savedBrowser
     if (exact) return exact;
   }
 
-  const targetLang = lang === 'hi' ? 'hi' : 'en';
+  const targetLang = (lang === 'hi' || lang === 'hinglish') ? 'hi' : 'en';
   const femaleMatch = voices.find(
     (v) => v.lang.toLowerCase().startsWith(targetLang) && guessVoiceGender(v.name) === 'female'
   );
   if (femaleMatch) return femaleMatch;
 
-  // If Hindi requested and no female Hindi voice exists, still try ANY Hindi voice first!
-  if (lang === 'hi') {
+  // If Hindi/Hinglish requested and no female Hindi voice exists, still try ANY Hindi voice first!
+  if (lang === 'hi' || lang === 'hinglish') {
     const anyHindi = voices.find((v) => v.lang.toLowerCase().startsWith('hi') || /hindi|हिन्दी/i.test(v.name));
     if (anyHindi) return anyHindi;
   }
@@ -112,7 +112,7 @@ export function speakWithBrowserVoice(opts: {
     u.voice = chosen;
     u.lang = chosen.lang;
   } else {
-    u.lang = opts.lang === 'hi' ? 'hi-IN' : 'en-IN';
+    u.lang = (opts.lang === 'hi' || opts.lang === 'hinglish') ? 'hi-IN' : 'en-IN';
   }
   u.rate = Math.max(0.75, Math.min(1.4, opts.rate ?? 1.0));
   // Keep natural pitch for male vs slightly softer pitch for female

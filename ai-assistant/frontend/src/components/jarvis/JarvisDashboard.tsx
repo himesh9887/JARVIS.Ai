@@ -97,7 +97,8 @@ export default function JarvisDashboard({
   const [continuousVoice, setContinuousVoice] = useState(false);
   const [lang, setLang] = useState<'en' | 'hi' | 'hinglish'>('hinglish');
   const [responseStyle, setResponseStyle] = useState<'concise' | 'balanced' | 'detailed'>('balanced');
-  const [voiceId, setVoiceId] = useState('en-IN-NeerjaNeural');
+  const [voiceId, setVoiceId] = useState('hi-IN-SwaraNeural');
+  const [mobileBattery, setMobileBattery] = useState<{ percent: number; charging: boolean } | null>(null);
   const [voiceGender, setVoiceGender] = useState<VoiceGenderFilter>('all');
   const [voiceSpeed, setVoiceSpeed] = useState(1.0);
   const [voiceStatusMsg, setVoiceStatusMsg] = useState('');
@@ -116,6 +117,43 @@ export default function JarvisDashboard({
   useEffect(() => { contRef.current = continuousVoice; }, [continuousVoice]);
   useEffect(() => { chatRef.current = chat; }, [chat]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chat, partialText]);
+
+  useEffect(() => {
+    let batRef: any = null;
+    const syncBattery = () => {
+      if (!batRef) return;
+      setMobileBattery({ percent: Math.round((batRef.level ?? 1) * 100), charging: Boolean(batRef.charging) });
+    };
+    if (typeof navigator !== 'undefined' && 'getBattery' in navigator) {
+      (navigator as any).getBattery().then((b: any) => {
+        batRef = b;
+        syncBattery();
+        b.addEventListener('levelchange', syncBattery);
+        b.addEventListener('chargingchange', syncBattery);
+      }).catch(() => {});
+    }
+    return () => {
+      if (batRef) {
+        batRef.removeEventListener('levelchange', syncBattery);
+        batRef.removeEventListener('chargingchange', syncBattery);
+      }
+    };
+  }, []);
+
+  async function requestMobilePermissions() {
+    try {
+      if (navigator.mediaDevices?.getUserMedia) {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        s.getTracks().forEach((t) => t.stop());
+      }
+      if ('Notification' in window && Notification.permission === 'default') {
+        await Notification.requestPermission();
+      }
+      setNotice('Mobile permissions (Mic & Notifications) granted!');
+    } catch {
+      setNotice('Browser settings mein Microphone permission allow karein.');
+    }
+  }
 
   async function loadAll() {
     const [st, se, ag, ru, met, mem, vList] = await Promise.all([
@@ -267,7 +305,7 @@ export default function JarvisDashboard({
     };
 
     try {
-      const r = await synthesizeTts({ text: clean, voiceId: voiceId || 'en-IN-NeerjaNeural', speed: voiceSpeed }, ctrl.signal);
+      const r = await synthesizeTts({ text: clean, voiceId: voiceId || 'hi-IN-SwaraNeural', speed: voiceSpeed }, ctrl.signal);
       if (ctrl.signal.aborted) return;
       const url = URL.createObjectURL(r.blob);
       urlRef.current = url;
@@ -286,7 +324,7 @@ export default function JarvisDashboard({
   async function runTrial(testLang: 'hi' | 'en') {
     setVoiceStatusMsg(`Testing ${testLang.toUpperCase()}...`);
     try {
-      const r = await previewVoice({ voiceId: voiceId || 'en-IN-NeerjaNeural', language: testLang });
+      const r = await previewVoice({ voiceId: voiceId || 'hi-IN-SwaraNeural', language: testLang });
       const url = URL.createObjectURL(r.blob);
       const a = audioRef.current || new Audio();
       audioRef.current = a;
@@ -380,6 +418,27 @@ export default function JarvisDashboard({
         void screenCtrl.startLiveShare(Boolean(action.autoReturn));
       } else if (action?.type === 'stop_screen_share') {
         screenCtrl.stopScreenShare();
+      } else if (action?.type === 'call_phone' && action.phone) {
+        window.location.href = `tel:${action.phone}`;
+      } else if (action?.type === 'pick_contact_call') {
+        if ('contacts' in navigator && 'select' in (navigator as any).contacts) {
+          try {
+            const picked = await (navigator as any).contacts.select(['name', 'tel'], { multiple: false });
+            const tel = picked?.[0]?.tel?.[0];
+            if (tel) window.location.href = `tel:${String(tel).replace(/[^\d+]/g, '')}`;
+          } catch {
+            setNotice('Contact pick cancelled or unavailable.');
+          }
+        } else {
+          setNotice('Phone contact picker sirf Android Chrome par supported hai — direct number bolkar call karein.');
+        }
+      } else if (action?.type === 'mobile_settings') {
+        const isAndroid = /Android/i.test(navigator.userAgent);
+        if (isAndroid) {
+          window.location.href = action.setting === 'hotspot'
+            ? 'intent:#Intent;action=android.settings.WIRELESS_SETTINGS;end'
+            : 'intent:#Intent;action=android.settings.WIFI_SETTINGS;end';
+        }
       }
 
       if (run.status === 'awaiting_confirmation') {
@@ -872,9 +931,23 @@ export default function JarvisDashboard({
           <aside className={`${mobileRailOpen ? 'flex fixed inset-x-3 bottom-16 top-28 z-40 rounded-2xl border border-cyan-500/30 shadow-2xl' : 'hidden'} lg:static lg:flex lg:col-span-4 xl:col-span-3 flex-col gap-3.5 p-4 overflow-y-auto border-l border-white/[0.06] bg-[#080c15]/95 lg:bg-[#080c15]/70 backdrop-blur-md`}>
             {/* 1. ZARA Voice Card */}
             <div className="rounded-2xl border border-white/[0.08] bg-[#0f1624]/85 p-4 space-y-3 text-xs shadow-lg shadow-black/20">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h4 className="font-semibold text-white flex items-center gap-1.5"><Volume2 className="w-3.5 h-3.5 text-cyan-400" /> ZARA Voice</h4>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">Neural HI/EN</span>
+                <div className="flex items-center gap-1.5">
+                  {mobileBattery && (
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/25 text-cyan-200">
+                      {mobileBattery.percent}%{mobileBattery.charging ? '⚡' : ''}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={requestMobilePermissions}
+                    className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20"
+                    title="Grant Microphone & Notification permissions"
+                  >
+                    Permissions
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#080c14] border border-white/[0.06] text-[10px]">
                 {(['all', 'female', 'male'] as VoiceGenderFilter[]).map((g) => (

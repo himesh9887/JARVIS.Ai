@@ -109,6 +109,7 @@ async function handleStream(req: any, res: any, textOverride?: string) {
   try {
     const { response, voiceId, modelId, charCount } = await streamElevenLabsSpeech({
       ...parsed.data,
+      voiceId: isEdgeVoiceId(parsed.data.voiceId) ? undefined : parsed.data.voiceId,
       userId: req.user?.id,
       signal: abortCtrl.signal,
     });

@@ -209,7 +209,7 @@ export interface JarvisRun {
   confirmation_type?: string | null;
   confirmation_payload?: { prompt?: string; reason?: string };
   client_action?: {
-    type: 'open_tab' | 'play_youtube' | 'stop_youtube' | 'start_screen_share' | 'stop_screen_share';
+    type: 'open_tab' | 'play_youtube' | 'stop_youtube' | 'start_screen_share' | 'stop_screen_share' | 'call_phone' | 'pick_contact_call' | 'mobile_settings';
     url?: string;
     label?: string;
     videoId?: string;
@@ -218,6 +218,9 @@ export interface JarvisRun {
     embedUrl?: string;
     showVideo?: boolean;
     autoReturn?: boolean;
+    phone?: string;
+    query?: string;
+    setting?: string;
   } | null;
   result: string;
   started_at: string;
