@@ -79,7 +79,8 @@ export default function JarvisConnectionsPanel() {
     setErr(''); setMsg('');
     try {
       const r = await api.jarvisHubOAuthUrl(provider);
-      window.open(r.url, '_blank', 'width=540,height=680');
+      if (typeof window.open === 'function') window.open(r.url, '_blank', 'width=540,height=680');
+      else window.location.href = r.url;
       setMsg(`OAuth window opened! Redirect URI: ${r.redirectUri}`);
     } catch (e: any) {
       setErr(e?.message || 'Save Client ID & Secret first.');

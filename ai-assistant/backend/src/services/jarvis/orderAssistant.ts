@@ -83,8 +83,8 @@ export function parseOrderCommand(prompt: string, userId?: string): ParsedOrderI
 
   // Extract item phrase cleanly by stripping platform aliases and filler words
   const items = raw
-    .replace(/\b(zomato|jomato|swiggy|swigy|swigi|blinkit|blancate|blanket|blink\s*it|blinket|blincit|open|kholo|karo|kar|kr|karni|karna|dijiye|diya|se|par|pe|per|from|on|order|mangwa|manga|mangao|de|do|mujhe|mujhko|please|ek|kaam|check|price|prices|batao|bata|hai|h|hain|hamen|humein|aur|kuch|kuchh|ismein|isme|confirm|place|theek|thik|cod|cash|delivery|online|upi)\b/gi, ' ')
-    .replace(/(?:ज़ोमैटो|जोमैटो|स्विगी|ब्लिंकिट|ब्लैंकेट|से|पर|ओपन|खोलो|ऑर्डर|करना|करनी|है|हैं|कर|दे|दो|दीजिए|मंगवा|प्राइस|बताओ|मुझे|कुछ)/gu, ' ')
+    .replace(/\b(zomato|jomato|swiggy|swigy|swigi|blinkit|blancate|blanket|blink\s*it|blinket|blincit|jara|zara|jarvis|open|kholo|karo|kar|kr|karni|karna|dijiye|diya|se|par|pe|per|from|on|order|mangwa|manga|mangao|de|do|mujhe|mujhko|please|ek|kaam|check|price|prices|batao|bata|hai|h|hain|hamen|humein|aur|kuch|kuchh|ismein|isme|confirm|place|theek|thik|cod|cash|delivery|online|upi)\b/gi, ' ')
+    .replace(/(?:ज़ोमैटो|जोमैटो|स्विगी|ब्लिंकिट|ब्लैंकेट|ज़ारा|जारा|जार्विस|से|पर|ओपन|खोलो|ऑर्डर|करना|करनी|है|हैं|कर|दे|दो|दीजिए|मंगवा|प्राइस|बताओ|मुझे|कुछ)/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -122,10 +122,13 @@ export async function runOrderAssistant(userId: string, intent: ParsedOrderInten
       {
         role: 'system',
         content:
-          `You are J.A.R.V.I.S. helping the user order from ${meta.label}. ` +
-          'NEVER say "mere paas access nahi hai" — you HAVE opened the live search/checkout page in their browser! ' +
+          `You are J.A.R.V.I.S. acting as the user's personal order co-pilot on ${meta.label}. Address the user warmly as "Boss" in natural Hinglish. ` +
+          'NEVER say "mere paas access nahi hai" — you HAVE opened the live search/checkout page in their browser and can watch their screen (Screen Watch) to guide every step! ' +
           'ONLY report prices/listings actually present in the live web snippets below (never invent exact cart totals or delivery fees). ' +
-          'In friendly Hinglish: 1) Confirm the requested items and share any real price/product details found, 2) Note that the live search tab is open in their browser so they can pick exact brand/cart items, and 3) Ask how they want to pay: **COD (Cash on Delivery)** or **Online (UPI/Card)** (e.g. say "COD me order confirm kar" or "Online pay karna hai").',
+          'In crisp, interactive Hinglish: ' +
+          '1) Confirm the requested items and share any real price/product details found, ' +
+          '2) Ask Boss specifically: **kaun sa brand/item** final karna hai, **kitni quantity** chahiye, aur **kis address** par mangwana hai (plus mention that Screen Watch se aap live screen dikha kar bhi confirm kar sakte ho), ' +
+          '3) Ask payment preference before checkout: **COD (Cash on Delivery)** ya **Online (UPI/Card)**.',
       },
       {
         role: 'user',

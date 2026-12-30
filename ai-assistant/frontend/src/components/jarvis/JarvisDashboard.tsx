@@ -299,6 +299,28 @@ export default function JarvisDashboard({
     loadAll();
   }
 
+  function openUrlSafe(url: string, label?: string) {
+    let opened: Window | null = null;
+    try {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        opened = window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    } catch { /* ignore */ }
+    if (!opened) {
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch {
+        setNotice(`Popup blocked — click "${label || 'link'}" inside chat.`);
+      }
+    }
+  }
+
   function unlockMobileAudio() {
     try {
       const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
@@ -451,10 +473,7 @@ export default function JarvisDashboard({
       // Execute real client-side browser action (separate tab OR background YouTube player!)
       const action = run.client_action;
       if (action?.type === 'open_tab' && action.url) {
-        const opened = window.open(action.url, '_blank', 'noopener,noreferrer');
-        if (!opened) {
-          setNotice(`Popup blocked — click the "${action.label || 'link'}" inside chat or allow popups for localhost:5173.`);
-        }
+        openUrlSafe(action.url, action.label);
       } else if (action?.type === 'play_youtube' && action.videoId && action.embedUrl) {
         onPlayMedia?.({
           videoId: action.videoId,
