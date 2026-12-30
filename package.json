@@ -1,0 +1,10 @@
+{
+  "name": "jarvis-ai-root",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix ai-assistant/backend install && npm --prefix ai-assistant/backend run build",
+    "build": "npm --prefix ai-assistant/backend install && npm --prefix ai-assistant/backend run build",
+    "start": "npm --prefix ai-assistant/backend start"
+  }
+}
