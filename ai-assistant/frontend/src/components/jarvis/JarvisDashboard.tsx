@@ -293,12 +293,15 @@ export default function JarvisDashboard({
   }
 
   async function speakText(raw: string) {
-    const clean = raw.replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+    const clean = raw.replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 550);
     if (!clean) { setPhase('standby'); return; }
     setPhase('speaking');
     stopPlayback();
     const ctrl = new AbortController();
     ttsAbortRef.current = ctrl;
+    // Fast 3.5s cap: if server TTS takes longer, immediately fall back to instant hi-IN browser voice (no 15-20s wait!)
+    let timedOut = false;
+    const fastTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 3500);
 
     const after = () => {
       if (contRef.current) startListening();
@@ -307,6 +310,7 @@ export default function JarvisDashboard({
 
     try {
       const r = await synthesizeTts({ text: clean, voiceId: voiceId || 'hi-IN-SwaraNeural', speed: voiceSpeed }, ctrl.signal);
+      clearTimeout(fastTimer);
       if (ctrl.signal.aborted) return;
       const url = URL.createObjectURL(r.blob);
       urlRef.current = url;
@@ -317,7 +321,8 @@ export default function JarvisDashboard({
       el.onerror = () => after();
       await el.play();
     } catch {
-      if (ctrl.signal.aborted) return;
+      clearTimeout(fastTimer);
+      if (ctrl.signal.aborted && !timedOut) return;
       speakWithBrowserVoice({ text: clean, lang, rate: voiceSpeed, onEnd: after, onError: after });
     }
   }

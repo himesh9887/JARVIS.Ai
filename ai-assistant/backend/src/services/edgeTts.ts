@@ -133,6 +133,7 @@ export const ZARA_EDGE_VOICES: NeuralVoiceOption[] = [
 ];
 
 const _audioCache = new Map<string, Buffer>();
+let _edgeTtsUnavailable = false;
 
 export function isEdgeVoiceId(voiceId?: string): boolean {
   if (!voiceId) return true; // default to ZARA Edge Neural!
@@ -157,16 +158,23 @@ function resolveEffectiveEdgeVoice(text: string, requested?: string): string {
 }
 
 async function runEdgeTtsOnce(text: string, voice: string, rateStr: string): Promise<Buffer> {
+  if (_edgeTtsUnavailable) throw new Error('Edge TTS unavailable on host');
   const tmpFile = path.join(os.tmpdir(), `zara-edge-${crypto.randomUUID()}.mp3`);
   try {
     await execFileAsync(
       'python',
       ['-m', 'edge_tts', '--voice', voice, `--rate=${rateStr}`, '--text', text, '--write-media', tmpFile],
-      { timeout: 18000, windowsHide: true }
+      { timeout: 5000, windowsHide: true }
     );
     const buf = await fs.promises.readFile(tmpFile);
     if (!buf || buf.length === 0) throw new Error('Edge TTS returned empty audio.');
     return buf;
+  } catch (err: any) {
+    const msg = String(err?.message || err?.stderr || '');
+    if (/ENOENT|No module named edge_tts|not recognized/i.test(msg)) {
+      _edgeTtsUnavailable = true;
+    }
+    throw err;
   } finally {
     try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch { /* ignore */ }
   }
@@ -177,7 +185,8 @@ export async function synthesizeEdgeSpeech(opts: {
   voiceId?: string;
   speed?: number;
 }): Promise<{ buffer: Buffer; voiceId: string; charCount: number }> {
-  const cleanText = cleanTextForSpeech(opts.text);
+  if (_edgeTtsUnavailable) throw new Error('Edge TTS unavailable on host');
+  const cleanText = cleanTextForSpeech(opts.text).slice(0, 600);
   if (!cleanText) throw new Error('No speakable text provided.');
 
   const voice = resolveEffectiveEdgeVoice(cleanText, opts.voiceId);
@@ -187,17 +196,7 @@ export async function synthesizeEdgeSpeech(opts: {
   const cached = _audioCache.get(cacheKey);
   if (cached) return { buffer: cached, voiceId: voice, charCount: cleanText.length };
 
-  let buffer: Buffer;
-  try {
-    buffer = await runEdgeTtsOnce(cleanText, voice, rateStr);
-  } catch {
-    // Fallback to matching-gender alternate Indian voice (exact ZARA behavior!)
-    const isMale = /prabhat|madhur|guy|christopher|ryan/i.test(voice);
-    const alt = voice.toLowerCase().startsWith('hi-in')
-      ? (isMale ? 'en-IN-PrabhatNeural' : 'en-IN-NeerjaNeural')
-      : (isMale ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural');
-    buffer = await runEdgeTtsOnce(cleanText, alt, rateStr);
-  }
+  const buffer = await runEdgeTtsOnce(cleanText, voice, rateStr);
 
   // Keep small LRU cache (max 40 clips) for instant repeat trials & greetings
   if (cleanText.length < 240) {

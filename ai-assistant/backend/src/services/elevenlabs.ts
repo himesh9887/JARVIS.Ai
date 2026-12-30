@@ -219,7 +219,7 @@ export async function streamElevenLabsSpeech(opts: SynthesizeOptions): Promise<{
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutCtrl.signal]) : timeoutCtrl.signal;
 
   try {
-    const resp = await fetch(`${ELEVENLABS_BASE}/text-to-speech/${encodeURIComponent(voiceId)}/stream`, {
+    const resp = await fetch(`${ELEVENLABS_BASE}/text-to-speech/${encodeURIComponent(voiceId)}/stream?optimize_streaming_latency=3`, {
       method: 'POST',
       headers: {
         'xi-api-key': env.elevenlabsApiKey,
