@@ -99,9 +99,13 @@ export default function JarvisDashboard({
   const [lang, setLang] = useState<'en' | 'hi' | 'hinglish'>('hinglish');
   const [responseStyle, setResponseStyle] = useState<'concise' | 'balanced' | 'detailed'>('balanced');
   const [voiceId, setVoiceId] = useState('hi-IN-SwaraNeural');
+  const [voiceModelId, setVoiceModelId] = useState<'eleven_multilingual_v2' | 'eleven_flash_v2_5'>('eleven_multilingual_v2');
   const [mobileBattery, setMobileBattery] = useState<{ percent: number; charging: boolean } | null>(null);
   const [voiceGender, setVoiceGender] = useState<VoiceGenderFilter>('all');
   const [voiceSpeed, setVoiceSpeed] = useState(1.0);
+  const [voiceStability, setVoiceStability] = useState(0.55);
+  const [voiceVolume, setVoiceVolume] = useState(1.0);
+  const [playbackPaused, setPlaybackPaused] = useState(false);
   const [voiceStatusMsg, setVoiceStatusMsg] = useState('');
   const [wakeWord, setWakeWord] = useState('Hey Jarvis');
 
@@ -175,8 +179,11 @@ export default function JarvisDashboard({
       setLang(se.settings.language || 'hinglish');
       setResponseStyle(se.settings.response_style || 'balanced');
       setContinuousVoice(Boolean(se.settings.continuous_voice));
-      setVoiceId(se.settings.voice_id || 'en-IN-NeerjaNeural');
+      setVoiceId(se.settings.voice_id || (vList.voices?.[0]?.voice_id) || 'hi-IN-SwaraNeural');
+      setVoiceModelId(se.settings.voice_model_id === 'eleven_flash_v2_5' ? 'eleven_flash_v2_5' : 'eleven_multilingual_v2');
       setVoiceSpeed(se.settings.voice_speed || 1.0);
+      setVoiceStability(se.settings.voice_stability ?? 0.55);
+      setVoiceVolume(se.settings.voice_volume ?? 1.0);
       setWakeWord(se.settings.wake_word || 'Hey Jarvis');
     }
     setAgents(ag.agents || []);
@@ -292,10 +299,48 @@ export default function JarvisDashboard({
     loadAll();
   }
 
+  function unlockMobileAudio() {
+    try {
+      const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (AC) {
+        const ctx = new AC();
+        if (ctx.state === 'suspended') void ctx.resume();
+      }
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+      }
+      audioRef.current.volume = voiceVolume;
+    } catch { /* ignore */ }
+  }
+
+  function togglePausePlayback() {
+    const el = audioRef.current;
+    if (el && el.src) {
+      if (el.paused) {
+        void el.play();
+        setPlaybackPaused(false);
+      } else {
+        el.pause();
+        setPlaybackPaused(true);
+      }
+      return;
+    }
+    if ('speechSynthesis' in window) {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+        setPlaybackPaused(false);
+      } else {
+        window.speechSynthesis.pause();
+        setPlaybackPaused(true);
+      }
+    }
+  }
+
   async function speakText(raw: string) {
     const clean = raw.replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 550);
     if (!clean) { setPhase('standby'); return; }
     setPhase('speaking');
+    setPlaybackPaused(false);
     stopPlayback();
     const ctrl = new AbortController();
     ttsAbortRef.current = ctrl;
@@ -304,18 +349,20 @@ export default function JarvisDashboard({
     const fastTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 3500);
 
     const after = () => {
+      setPlaybackPaused(false);
       if (contRef.current) startListening();
       else setPhase('standby');
     };
 
     try {
-      const r = await synthesizeTts({ text: clean, voiceId: voiceId || 'hi-IN-SwaraNeural', speed: voiceSpeed }, ctrl.signal);
+      const r = await synthesizeTts({ text: clean, voiceId: voiceId || 'hi-IN-SwaraNeural', modelId: voiceModelId, stability: voiceStability, speed: voiceSpeed }, ctrl.signal);
       clearTimeout(fastTimer);
       if (ctrl.signal.aborted) return;
       const url = URL.createObjectURL(r.blob);
       urlRef.current = url;
       const el = audioRef.current || new Audio();
       audioRef.current = el;
+      el.volume = voiceVolume;
       el.src = url;
       el.onended = () => { URL.revokeObjectURL(url); urlRef.current = null; after(); };
       el.onerror = () => after();
@@ -323,24 +370,26 @@ export default function JarvisDashboard({
     } catch {
       clearTimeout(fastTimer);
       if (ctrl.signal.aborted && !timedOut) return;
-      speakWithBrowserVoice({ text: clean, lang, rate: voiceSpeed, onEnd: after, onError: after });
+      speakWithBrowserVoice({ text: clean, lang, rate: voiceSpeed, volume: voiceVolume, onEnd: after, onError: after });
     }
   }
 
   async function runTrial(testLang: 'hi' | 'en') {
+    unlockMobileAudio();
     setVoiceStatusMsg(`Testing ${testLang.toUpperCase()}...`);
     try {
-      const r = await previewVoice({ voiceId: voiceId || 'hi-IN-SwaraNeural', language: testLang });
+      const r = await previewVoice({ voiceId: voiceId || 'hi-IN-SwaraNeural', modelId: voiceModelId, stability: voiceStability, speed: voiceSpeed, language: testLang });
       const url = URL.createObjectURL(r.blob);
       const a = audioRef.current || new Audio();
       audioRef.current = a;
+      a.volume = voiceVolume;
       a.src = url;
       a.onended = () => URL.revokeObjectURL(url);
       await a.play();
-      setVoiceStatusMsg(`Playing ${r.voiceId.replace('Neural', '')}`);
+      setVoiceStatusMsg(`Playing ${r.provider === 'elevenlabs' ? 'ElevenLabs' : r.voiceId.replace('Neural', '')}`);
     } catch {
       const sample = testLang === 'hi' ? 'नमस्ते बॉस! मैं ज़ारा हूँ।' : 'Hey boss! I am ZARA.';
-      speakWithBrowserVoice({ text: sample, lang: testLang, rate: voiceSpeed });
+      speakWithBrowserVoice({ text: sample, lang: testLang, rate: voiceSpeed, volume: voiceVolume });
       setVoiceStatusMsg('Browser fallback');
     }
     setTimeout(() => setVoiceStatusMsg(''), 3000);
@@ -611,6 +660,7 @@ export default function JarvisDashboard({
   }, [continuousVoice, phase]);
 
   function onOrbClick() {
+    unlockMobileAudio();
     if (phase === 'speaking') { stopPlayback(); startListening(); }
     else if (phase === 'listening' || phase === 'processing') { stopAllLocal(); setPhase('standby'); }
     else startListening();
@@ -882,7 +932,10 @@ export default function JarvisDashboard({
                 </span>
                 <div className="flex gap-1.5 shrink-0">
                   {phase === 'speaking' && (
-                    <button onClick={() => { stopPlayback(); startListening(); }} className="rounded-lg bg-amber-500 text-zinc-950 font-semibold px-2.5 py-1 text-[11px]">Interrupt</button>
+                    <>
+                      <button onClick={togglePausePlayback} className="rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold px-2 py-1 text-[11px]">{playbackPaused ? 'Resume' : 'Pause'}</button>
+                      <button onClick={() => { stopPlayback(); startListening(); }} className="rounded-lg bg-amber-500 text-zinc-950 font-semibold px-2.5 py-1 text-[11px]">Interrupt</button>
+                    </>
                   )}
                   <button onClick={() => { setContinuousVoice(false); contRef.current = false; try { localStorage.setItem('jarvis_talk_on', '0'); } catch {} stopAllLocal(); setPhase('standby'); }} className="rounded-lg bg-white/10 hover:bg-white/20 px-2 py-1">
                     <Square className="w-3 h-3" />
@@ -980,7 +1033,30 @@ export default function JarvisDashboard({
               </select>
               <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
                 <span className="font-mono">Speed {voiceSpeed.toFixed(2)}x</span>
-                <input type="range" min={0.75} max={1.3} step={0.05} value={voiceSpeed} onChange={(e) => setVoiceSpeed(Number(e.target.value))} className="w-28" />
+                <input type="range" min={0.75} max={1.2} step={0.05} value={voiceSpeed} onChange={(e) => setVoiceSpeed(Number(e.target.value))} className="w-28" />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span className="font-mono">Stability {voiceStability.toFixed(2)}</span>
+                <input type="range" min={0} max={1} step={0.05} value={voiceStability} onChange={(e) => setVoiceStability(Number(e.target.value))} className="w-28" />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span className="font-mono">Volume {Math.round(voiceVolume * 100)}%</span>
+                <input type="range" min={0} max={1} step={0.05} value={voiceVolume} onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setVoiceVolume(v);
+                  if (audioRef.current) audioRef.current.volume = v;
+                }} className="w-28" />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span>ElevenLabs Mode</span>
+                <select
+                  value={voiceModelId}
+                  onChange={(e) => setVoiceModelId(e.target.value as 'eleven_multilingual_v2' | 'eleven_flash_v2_5')}
+                  className="rounded-lg bg-[#080c14] border border-white/10 px-2 py-1 text-[10px] text-slate-200 outline-none"
+                >
+                  <option value="eleven_multilingual_v2">Multilingual v2 (HQ)</option>
+                  <option value="eleven_flash_v2_5">Flash v2.5 (Fast)</option>
+                </select>
               </div>
               <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
                 <span>Mic Language</span>
@@ -1003,7 +1079,7 @@ export default function JarvisDashboard({
                 <button onClick={() => runTrial('en')} className="rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-cyan-400/40 py-1.5 text-[11px] font-medium transition">Trial EN</button>
                 <button
                   onClick={async () => {
-                    await saveSettings({ voice_id: voiceId, language: lang, voice_speed: voiceSpeed });
+                    await saveSettings({ voice_id: voiceId, voice_model_id: voiceModelId, language: lang, voice_speed: voiceSpeed, voice_stability: voiceStability, voice_volume: voiceVolume });
                     await api.updateProfile({ voice_name: voiceId }).catch(() => {});
                     setVoiceStatusMsg('Saved ✓');
                     setTimeout(() => setVoiceStatusMsg(''), 2500);

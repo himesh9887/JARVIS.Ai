@@ -35,13 +35,20 @@ export function isElevenLabsConfigured(): boolean {
   return Boolean(env.elevenlabsApiKey && env.elevenlabsApiKey.trim().length > 0);
 }
 
-/** Strip Markdown syntax and excessive emojis so TTS reads naturally. */
+/** Strip Markdown syntax, URLs, and emojis, and normalize abbreviations so Hindi/Hinglish TTS pronounces cleanly. */
 export function cleanTextForSpeech(raw: string): string {
   return String(raw || '')
     .replace(/```[\s\S]*?```/g, ' code block omitted. ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/gi, '')
     .replace(/[#*_~>|]/g, '')
+    .replace(/(\d+)\s*%/g, '$1 percent')
+    .replace(/\bDr\./gi, 'Doctor')
+    .replace(/\bMr\./gi, 'Mister')
+    .replace(/\bMrs\./gi, 'Misses')
+    .replace(/\bIST\b/g, 'I S T')
+    .replace(/\bvs\.?\b/gi, 'versus')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -150,7 +157,14 @@ export async function resolveVoiceId(requested?: string): Promise<string> {
   try {
     const voices = await listElevenLabsVoices();
     if (voices.length > 0) {
-      // Strongly prefer a natural female voice by default
+      // Strongly prefer an Indian / Hindi female voice first, then any warm female voice
+      const indianHindiFemale = voices.find((v) => {
+        const meta = `${v.name} ${v.labels?.accent || ''} ${v.labels?.language || ''} ${v.labels?.description || ''}`.toLowerCase();
+        const isFemale = v.labels?.gender?.toLowerCase() === 'female' || /monika|ananya|kavya|priya|aditi|diya|neerja|swara|zara|rachel|sarah|aria|jessica|matilda|lily|alice|laura/i.test(v.name);
+        return isFemale && /(indian|hindi|\bhi\b|hinglish|india)/i.test(meta);
+      });
+      if (indianHindiFemale) return indianHindiFemale.voice_id;
+
       const preferredFemale = voices.find(
         (v) =>
           v.labels?.gender?.toLowerCase() === 'female' ||

@@ -291,12 +291,12 @@ async function fetchAudioStream(url: string, body: Record<string, unknown>, sign
 }
 
 export const synthesizeTts = (
-  payload: { text: string; voiceId?: string; speed?: number },
+  payload: { text: string; voiceId?: string; modelId?: string; stability?: number; speed?: number },
   signal?: AbortSignal
 ) => fetchAudioStream('/api/voice/tts', payload, signal);
 
 export const previewVoice = (
-  payload: { voiceId?: string; language: 'en' | 'hi' },
+  payload: { voiceId?: string; modelId?: string; stability?: number; speed?: number; language: 'en' | 'hi' },
   signal?: AbortSignal
 ) => fetchAudioStream('/api/voice/preview', payload, signal);
 

@@ -489,6 +489,8 @@ function initSchema(db: DatabaseSync): void {
     'ALTER TABLE conversations ADD COLUMN share_token TEXT;',
     "ALTER TABLE conversations ADD COLUMN summary TEXT DEFAULT '';",
     'ALTER TABLE jarvis_settings ADD COLUMN whatsapp_auto_reply INTEGER NOT NULL DEFAULT 0;',
+    "ALTER TABLE jarvis_settings ADD COLUMN voice_model_id TEXT NOT NULL DEFAULT 'eleven_multilingual_v2';",
+    'ALTER TABLE jarvis_settings ADD COLUMN voice_volume REAL NOT NULL DEFAULT 1.0;',
     "ALTER TABLE users ADD COLUMN phone TEXT DEFAULT '';",
   ];
   for (const sql of safeAlters) {

@@ -21,11 +21,14 @@ export const voiceRouter = Router();
 voiceRouter.use(requireAuth);
 
 voiceRouter.get('/status', (_req, res) => {
+  const elReady = isElevenLabsConfigured();
   res.json({
-    primaryProvider: 'edge',
+    primaryProvider: elReady ? 'elevenlabs' : 'edge',
     edgeConfigured: true,
-    elevenlabsConfigured: isElevenLabsConfigured(),
-    modelId: 'edge-neural-hi-en',
+    elevenlabsConfigured: elReady,
+    modelId: elReady ? (env.elevenlabsModelId || 'eleven_multilingual_v2') : 'edge-neural-hi-en',
+    models: ['eleven_multilingual_v2', 'eleven_flash_v2_5'],
+    defaultModelId: 'eleven_multilingual_v2',
     defaultVoiceId: DEFAULT_EDGE_FEMALE_VOICE,
     supportsMultilingualHindiEnglish: true,
     conversationalAgentConfigured: Boolean(env.elevenlabsConvaiAgentId),
@@ -34,22 +37,32 @@ voiceRouter.get('/status', (_req, res) => {
 
 voiceRouter.get('/voices', async (req, res) => {
   const onlyProvider = String(req.query.provider || '').toLowerCase();
-  if (onlyProvider === 'elevenlabs') {
+  if (onlyProvider === 'elevenlabs' || (onlyProvider !== 'edge' && isElevenLabsConfigured())) {
     try {
-      const voices = await listElevenLabsVoices(req.query.refresh === 'true');
-      res.json({ provider: 'elevenlabs', source: 'live', voices });
+      const liveVoices = await listElevenLabsVoices(req.query.refresh === 'true');
+      const sorted = [...liveVoices].sort((a, b) => {
+        const score = (v: any) => {
+          const meta = `${v.name} ${v.labels?.accent || ''} ${v.labels?.language || ''} ${v.labels?.description || ''}`.toLowerCase();
+          let s = 0;
+          if (v.labels?.gender?.toLowerCase() === 'female') s += 50;
+          if (/(indian|hindi|\bhi\b|hinglish|india)/i.test(meta)) s += 80;
+          return s;
+        };
+        return score(b) - score(a);
+      });
+      res.json({ provider: 'elevenlabs', source: 'live', voices: [...sorted, ...ZARA_EDGE_VOICES] });
     } catch (err: any) {
       res.json({
         provider: 'elevenlabs',
         source: 'preset_fallback',
-        voices: PRESET_ELEVENLABS_VOICES,
+        voices: [...PRESET_ELEVENLABS_VOICES, ...ZARA_EDGE_VOICES],
         warning: err?.message,
       });
     }
     return;
   }
 
-  // Default: return all ZARA Microsoft Edge Neural Hindi/Hinglish/English voices (Female & Male!)
+  // Fallback: ZARA Microsoft Edge Neural Hindi/Hinglish/English voices (Female & Male!)
   res.json({
     provider: 'edge',
     source: 'zara_neural',
@@ -81,8 +94,14 @@ async function handleStream(req: any, res: any, textOverride?: string) {
     if (!res.writableEnded) abortCtrl.abort();
   });
 
-  // Primary: ZARA's natural Microsoft Edge Neural TTS (FREE, keyless, Hindi + Hinglish + English!)
-  if (isEdgeVoiceId(parsed.data.voiceId)) {
+  // Use ElevenLabs directly if an ElevenLabs voice or explicit ElevenLabs model is chosen (when configured),
+  // otherwise try ZARA Edge Neural and gracefully fall through to ElevenLabs.
+  const preferElevenLabs = isElevenLabsConfigured() && (
+    !isEdgeVoiceId(parsed.data.voiceId) ||
+    parsed.data.modelId === 'eleven_flash_v2_5' ||
+    parsed.data.modelId === 'eleven_multilingual_v2'
+  );
+  if (!preferElevenLabs && isEdgeVoiceId(parsed.data.voiceId)) {
     try {
       const { buffer, voiceId, charCount } = await synthesizeEdgeSpeech({
         text: parsed.data.text,

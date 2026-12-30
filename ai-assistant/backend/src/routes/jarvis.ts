@@ -106,8 +106,10 @@ jarvisRouter.patch('/settings', (req, res) => {
     response_style: z.enum(['concise', 'balanced', 'detailed']).optional(),
     language: z.enum(['en', 'hi', 'hinglish']).optional(),
     voice_id: z.string().max(80).optional(),
+    voice_model_id: z.enum(['eleven_multilingual_v2', 'eleven_flash_v2_5']).optional(),
     voice_speed: z.number().min(0.7).max(1.2).optional(),
     voice_stability: z.number().min(0).max(1).optional(),
+    voice_volume: z.number().min(0).max(1).optional(),
     agent_url: z.string().url().max(200).optional(),
     agent_enabled: z.boolean().optional(),
     cpu_alert_pct: z.number().int().min(30).max(100).optional(),
@@ -150,7 +152,7 @@ jarvisRouter.patch('/settings', (req, res) => {
   db.prepare(`
     UPDATE jarvis_settings SET
       wake_word = ?, wake_word_enabled = ?, continuous_voice = ?, response_style = ?, language = ?,
-      voice_id = ?, voice_speed = ?, voice_stability = ?, agent_url = ?, agent_enabled = ?,
+      voice_id = ?, voice_model_id = ?, voice_speed = ?, voice_stability = ?, voice_volume = ?, agent_url = ?, agent_enabled = ?,
       cpu_alert_pct = ?, ram_alert_pct = ?, disk_alert_pct = ?, battery_alert_pct = ?,
       desktop_permissions_json = ?, updated_at = datetime('now')
     WHERE user_id = ?
@@ -161,8 +163,10 @@ jarvisRouter.patch('/settings', (req, res) => {
     d.response_style ?? current.response_style,
     d.language ?? current.language,
     d.voice_id ?? current.voice_id,
+    d.voice_model_id ?? current.voice_model_id ?? 'eleven_multilingual_v2',
     d.voice_speed ?? current.voice_speed,
     d.voice_stability ?? current.voice_stability,
+    d.voice_volume ?? current.voice_volume ?? 1.0,
     d.agent_url ?? current.agent_url,
     d.agent_enabled !== undefined ? (d.agent_enabled ? 1 : 0) : current.agent_enabled,
     d.cpu_alert_pct ?? current.cpu_alert_pct,

@@ -97,6 +97,7 @@ export function speakWithBrowserVoice(opts: {
   voiceName?: string;
   rate?: number;
   pitch?: number;
+  volume?: number;
   onEnd?: () => void;
   onError?: () => void;
 }): string | null {
@@ -115,6 +116,7 @@ export function speakWithBrowserVoice(opts: {
     u.lang = (opts.lang === 'hi' || opts.lang === 'hinglish') ? 'hi-IN' : 'en-IN';
   }
   u.rate = Math.max(0.75, Math.min(1.4, opts.rate ?? 1.0));
+  u.volume = Math.max(0, Math.min(1, opts.volume ?? 1.0));
   // Keep natural pitch for male vs slightly softer pitch for female
   u.pitch = opts.pitch ?? (gender === 'male' ? 0.96 : 1.06);
   u.onend = () => opts.onEnd?.();

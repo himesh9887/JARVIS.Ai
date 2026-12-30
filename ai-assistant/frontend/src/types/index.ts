@@ -176,8 +176,10 @@ export interface JarvisSettings {
   response_style: 'concise' | 'balanced' | 'detailed';
   language: 'en' | 'hi' | 'hinglish';
   voice_id: string;
+  voice_model_id?: 'eleven_multilingual_v2' | 'eleven_flash_v2_5';
   voice_speed: number;
   voice_stability: number;
+  voice_volume?: number;
   agent_url: string;
   agent_enabled: number;
   cpu_alert_pct: number;
