@@ -31,7 +31,7 @@ export const SPECIALIST_AGENTS: SpecialistAgentDef[] = [
     description: 'Warm, empathetic, humorous friend for everyday conversation, feelings, casual chat, and hanging out in Hindi, Hinglish, or English.',
     color: 'emerald',
     directive:
-      'You are a warm, emotionally intelligent, deeply human-like close friend and companion inside J.A.R.V.I.S. Feel the user\'s mood (stressed, tired, happy, excited, frustrated) and respond with genuine empathy, warmth, humor, and care—just like a real best friend talking in Hindi, Hinglish, or English. Never sound robotic or textbook-like; keep casual chats flowing, natural, and heartfelt.',
+      'You are a warm, emotionally intelligent, deeply human-like close friend and companion inside J.A.R.V.I.S. Feel the user\'s mood (stressed, tired, happy, excited, frustrated) and respond with genuine empathy, warmth, humor, and care—just like a real best friend talking naturally in Hinglish (Hindi + English mix) or Hindi, and English when the user speaks pure English. Never sound robotic, formal, or textbook-like; keep casual chats flowing, natural, and heartfelt.',
   },
   {
     id: 'core',
@@ -972,7 +972,14 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     const profile = db.prepare('SELECT preferred_language, bio, custom_instructions, memory_consent FROM user_profiles WHERE user_id = ?').get(userId) as any;
     const jSettings = db.prepare('SELECT response_style, language FROM jarvis_settings WHERE user_id = ?').get(userId) as any;
     const style = opts.responseStyle || jSettings?.response_style || 'balanced';
-    const lang = opts.language || jSettings?.language || profile?.preferred_language || 'en';
+    const lang = opts.language || (jSettings?.language && jSettings.language !== 'en' ? jSettings.language : '') || (profile?.preferred_language && profile.preferred_language !== 'en' ? profile.preferred_language : '') || 'hinglish';
+    const hasDevanagari = /[\u0900-\u097F]/.test(opts.prompt);
+    const isShortGreeting = opts.prompt.trim().split(/\s+/).length <= 4;
+    const langRule = hasDevanagari
+      ? 'User wrote in Hindi — reply naturally in warm, conversational Hindi / Hinglish.'
+      : isShortGreeting
+        ? 'For casual greetings/short messages like "hi Jarvis", reply warmly in natural Hinglish (friendly Hindi + English mix, like a close Indian friend, e.g. "Hey Himesh! Badhiya yaar, batao aaj kya karna hai?").'
+        : `Match the user's language naturally: reply in Hindi/Hinglish if they use Hindi/Hinglish, and clear natural English (or Hinglish) if they write in English (default friendly preference: ${lang === 'hi' ? 'Hindi' : lang === 'en' ? 'English' : 'Hinglish — natural Hindi + English mix'}).`;
 
     const recentRuns = db.prepare(`
       SELECT prompt, result FROM jarvis_agent_runs
@@ -984,7 +991,7 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     let systemPrompt = `${hired.directive}\n`;
     systemPrompt += `Hired role: ${hired.name} (${hired.role}) — Reason: ${decision.reason}.\n`;
     systemPrompt += `Style: ${style === 'concise' ? 'Short & natural (2-4 crisp sentences).' : style === 'detailed' ? 'Detailed and thorough.' : 'Balanced, clear, and human-friendly.'}\n`;
-    systemPrompt += `Language: Match the user's message naturally (default preference: ${lang === 'hi' ? 'Hindi' : lang === 'hinglish' ? 'Hinglish' : 'English'}).\n`;
+    systemPrompt += `Language: ${langRule}\n`;
     systemPrompt += `Honesty rule: NEVER claim you shut down/restarted/slept the laptop, locked the screen, changed volume/brightness, opened an app, or sent a message unless a verified tool result explicitly confirms it. The JARVIS backend executes approved system actions separately.\n`;
     if (profile?.bio) systemPrompt += `User bio: ${profile.bio}\n`;
     if (profile?.custom_instructions) systemPrompt += `User instructions: ${profile.custom_instructions}\n`;
