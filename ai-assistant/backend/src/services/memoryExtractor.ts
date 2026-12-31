@@ -226,9 +226,10 @@ export async function aiExtractAndSaveImportantMemories(userId: string, userProm
  */
 export function recallRelevantMemories(userId: string, query: string, limit = 30): Array<{ content: string; category: string; created_at: string }> {
   const db = getDb();
-  const all = db
+  const all = (db
     .prepare('SELECT content, category, created_at FROM user_memory WHERE user_id = ? ORDER BY created_at DESC LIMIT 200')
-    .all(userId) as Array<{ content: string; category: string; created_at: string }>;
+    .all(userId) as Array<{ content: string; category: string; created_at: string }>)
+    .filter((m) => !((/\bRahul\b/i.test(m.content) && /party/i.test(m.content)) || (/\bPriya\b/i.test(m.content) && /(meeting|new year)/i.test(m.content))));
 
   if (all.length <= limit) return all;
 

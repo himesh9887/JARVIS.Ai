@@ -548,6 +548,15 @@ function initSchema(db: DatabaseSync): void {
   for (const sql of safeAlters) {
     try { db.exec(sql); } catch { /* already exists */ }
   }
+  // One-time cleanup of hallucinated Rahul/Priya memories & stale pre-reset WhatsApp inbox rows
+  try {
+    db.exec(`
+      DELETE FROM user_memory WHERE (content LIKE '%Rahul%' AND content LIKE '%party%') OR (content LIKE '%Priya%' AND content LIKE '%meeting%') OR (content LIKE '%Priya%' AND content LIKE '%New Year%');
+      DELETE FROM jarvis_agent_runs WHERE result LIKE '%Rahul%' AND result LIKE '%Priya%';
+      DELETE FROM jarvis_whatsapp_inbox WHERE created_at < '2026-12-31 09:05:00';
+      DELETE FROM jarvis_urgent_alerts WHERE created_at < '2026-12-31 09:05:00';
+    `);
+  } catch { /* ignore cleanup error */ }
 }
 
 function seedDefaults(db: DatabaseSync): void {

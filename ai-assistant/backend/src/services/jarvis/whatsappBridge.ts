@@ -510,23 +510,6 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
       const isUrgent = isUrgentWhatsAppMessage(text);
       const isNote = isImportantWhatsAppNote(text);
 
-      // Save EVERY incoming WhatsApp message into THIS user's own long-term memory + Pinecone (strictly isolated by userId)
-      try {
-        const memId = newId('mem');
-        const memPrefix = isUrgent || isNote ? 'WhatsApp Note from' : 'WhatsApp Message from';
-        const memCategory = isUrgent || isNote ? 'important_event' : 'people';
-        const memContent = `${memPrefix} ${senderName} (${displayPhone}): ${text.slice(0, 220)}`;
-        const dupMem = db
-          .prepare('SELECT id FROM user_memory WHERE user_id = ? AND content = ? LIMIT 1')
-          .get(userId, memContent);
-        if (!dupMem) {
-          db.prepare('INSERT INTO user_memory (id, user_id, content, category) VALUES (?, ?, ?, ?)').run(
-            memId, userId, memContent, memCategory
-          );
-          void upsertMemoryToPinecone(userId, memId, memContent, memCategory, new Date().toISOString());
-        }
-      } catch { /* ignore duplicate/db */ }
-
       if (isUrgent || isNote) {
         const alertId = newId('urg');
         const alertMsg = isUrgent ? text : `📌 Note from ${senderName}: ${text}`;
@@ -575,6 +558,18 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto_sent', datetime('now'))
           `).run(id, userId, waMsgId, jid, senderName, senderPhone, text, suggestedReply, suggestedReply);
           writeAudit('jarvis.whatsapp.auto_replied', { userId, resource: senderPhone, details: { senderName } });
+
+          // Save replied message into THIS user's own memory (tag MAIN if urgent/important note)
+          try {
+            const memId = newId('mem');
+            const memPrefix = isUrgent || isNote ? '[MAIN] WhatsApp Note from' : 'WhatsApp Replied to';
+            const memCategory = isUrgent || isNote ? 'important_event' : 'people';
+            const memContent = `${memPrefix} ${senderName} (${displayPhone}): "${text.slice(0, 180)}" | Reply: "${suggestedReply.slice(0, 120)}"`;
+            db.prepare('INSERT INTO user_memory (id, user_id, content, category) VALUES (?, ?, ?, ?)').run(
+              memId, userId, memContent, memCategory
+            );
+            void upsertMemoryToPinecone(userId, memId, memContent, memCategory, new Date().toISOString());
+          } catch { /* ignore */ }
         } catch (err: any) {
           db.prepare(`
             INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, status, error)

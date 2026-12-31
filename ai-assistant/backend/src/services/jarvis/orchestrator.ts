@@ -1013,16 +1013,16 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
 
       const notes = db.prepare(`
         SELECT content, created_at FROM user_memory
-        WHERE user_id = ? AND content LIKE 'WhatsApp Note from %'
+        WHERE user_id = ? AND (content LIKE '[MAIN]%' OR content LIKE 'WhatsApp Note from %')
         ORDER BY created_at DESC
         LIMIT 10
       `).all(userId) as Array<{ content: string; created_at: string }>;
 
       const lines: string[] = [];
       if (notes.length > 0) {
-        lines.push('📌 **Zaroori Yaad Dilane Wali Baatein (Saved Notes):**');
+        lines.push('📌 **Main / Zaroori WhatsApp Messages:**');
         for (const n of notes) {
-          lines.push(`- ${n.content.replace(/^WhatsApp Note from /, '')}`);
+          lines.push(`- ${n.content.replace(/^\[MAIN\]\s*WhatsApp Note from\s*|^WhatsApp Note from\s*/, '')}`);
         }
         lines.push('');
       }
