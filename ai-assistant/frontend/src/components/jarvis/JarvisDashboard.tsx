@@ -1201,11 +1201,46 @@ export default function JarvisDashboard({
                 <div className="liquid-glass-card jarvis-sheen relative overflow-hidden rounded-3xl p-3.5 sm:p-5">
                   <div className="jarvis-orb-1 pointer-events-none absolute -top-16 -right-16 w-64 h-64 rounded-full bg-cyan-400/25 blur-3xl" />
                   <div className="jarvis-orb-2 pointer-events-none absolute -bottom-16 -left-16 w-56 h-56 rounded-full bg-indigo-400/25 blur-3xl" />
+                  {/* Top Holographic Scanning Beam */}
+                  <div className="pointer-events-none absolute top-0 inset-x-0 h-[2px] overflow-hidden">
+                    <div className="jarvis-scan-line h-full w-1/2 bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_12px_rgba(34,211,238,0.9)]" />
+                  </div>
+                  {/* Subtle HUD Corner Brackets */}
+                  <div className="pointer-events-none absolute top-2.5 left-2.5 w-3 h-3 border-t-2 border-l-2 border-cyan-400/45 rounded-tl-md" />
+                  <div className="pointer-events-none absolute top-2.5 right-2.5 w-3 h-3 border-t-2 border-r-2 border-indigo-400/45 rounded-tr-md" />
+
                   <div className="relative flex flex-row items-center gap-3 sm:gap-5">
-                    <div className="shrink-0">
+                    <div className="relative shrink-0">
+                      {/* Dual Counter-Rotating Holographic Orbital Rings around Orb */}
+                      <div className="jarvis-hud-ring pointer-events-none -inset-1.5 absolute rounded-full border border-dashed border-cyan-400/35" />
+                      <div className="jarvis-hud-ring-reverse pointer-events-none -inset-3 absolute rounded-full border border-dotted border-indigo-400/30" />
                       <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="compact" />
                     </div>
                     <div className="relative flex-1 text-left space-y-1.5 min-w-0">
+                      {/* Animated HUD Neural Strip Above "Hey, Himesh" */}
+                      <div className="relative flex items-center gap-2 pb-0.5">
+                        <span className="relative flex h-2 w-2 shrink-0">
+                          <span className="jarvis-ping-ring absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.9)]" />
+                        </span>
+                        <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.18em] text-cyan-200/90">
+                          JARVIS NEURAL HUD
+                        </span>
+                        {/* 7-Bar Flowing Holographic Waveform */}
+                        <span className="inline-flex items-center gap-[3px] h-3.5 px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-cyan-400/20" aria-hidden="true">
+                          {[0, 0.15, 0.3, 0.45, 0.2, 0.35, 0.1].map((delay, idx) => (
+                            <span
+                              key={idx}
+                              style={{ animation: `jarvis-wave-bar ${phase === 'standby' ? '1.35s' : '0.65s'} ease-in-out ${delay}s infinite` }}
+                              className={`w-[2px] h-full rounded-full ${
+                                idx % 3 === 0 ? 'bg-cyan-300' : idx % 3 === 1 ? 'bg-indigo-300' : 'bg-emerald-300'
+                              }`}
+                            />
+                          ))}
+                        </span>
+                        <span className="hidden sm:inline-block h-[1px] flex-1 bg-gradient-to-r from-cyan-400/40 via-indigo-400/25 to-transparent" />
+                      </div>
+
                       {/* Animated Liquid Glow Ribbon Behind "Hey, Himesh" */}
                       <div className="jarvis-text-aura pointer-events-none -inset-x-2 -inset-y-1 absolute rounded-2xl bg-gradient-to-r from-cyan-400/20 via-indigo-400/20 to-emerald-400/20 blur-xl" />
                       <div className="relative flex flex-wrap items-center gap-1.5 sm:gap-2">

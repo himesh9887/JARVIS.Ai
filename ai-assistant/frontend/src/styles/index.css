@@ -73,9 +73,35 @@
   0%, 100% { transform: scaleY(0.35); }
   50% { transform: scaleY(1); }
 }
+@keyframes jarvis-hud-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes jarvis-hud-spin-reverse {
+  0% { transform: rotate(360deg); }
+  100% { transform: rotate(0deg); }
+}
+@keyframes jarvis-scan-beam {
+  0% { transform: translateX(-100%); opacity: 0; }
+  20% { opacity: 0.95; }
+  80% { opacity: 0.95; }
+  100% { transform: translateX(220%); opacity: 0; }
+}
+@keyframes jarvis-wave-bar {
+  0%, 100% { transform: scaleY(0.28); opacity: 0.55; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+@keyframes jarvis-ping-ring {
+  0% { transform: scale(0.8); opacity: 0.85; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
 .jarvis-orb-1 { animation: jarvis-drift-1 12s ease-in-out infinite; will-change: transform; }
 .jarvis-orb-2 { animation: jarvis-drift-2 15s ease-in-out infinite; will-change: transform; }
 .jarvis-orb-3 { animation: jarvis-drift-3 14s ease-in-out infinite; will-change: transform; }
+.jarvis-hud-ring { animation: jarvis-hud-spin 12s linear infinite; will-change: transform; }
+.jarvis-hud-ring-reverse { animation: jarvis-hud-spin-reverse 8s linear infinite; will-change: transform; }
+.jarvis-scan-line { animation: jarvis-scan-beam 3.8s ease-in-out infinite; will-change: transform, opacity; }
+.jarvis-ping-ring { animation: jarvis-ping-ring 2s cubic-bezier(0, 0, 0.2, 1) infinite; }
 .jarvis-text-shimmer {
   background-size: 220% 220%;
   animation: jarvis-text-flow 5s ease-in-out infinite;
