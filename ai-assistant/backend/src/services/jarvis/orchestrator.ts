@@ -20,6 +20,7 @@ import {
   setUserLiveAvailability,
 } from './whatsappBridge.js';
 import { createReminder, parseReminderCommand } from './reminders.js';
+import { listDeviceLocations, setLostMode } from './deviceSync.js';
 import { generateProjectDocumentationPdf } from './pdfDocs.js';
 import { getOrderPlatformMeta, parseOrderCommand, runOrderAssistant } from './orderAssistant.js';
 import { parseMobileOperatorIntent } from './mobileOperator.js';
@@ -756,6 +757,55 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
       .run(reply, JSON.stringify({ client_action: { type: 'schedule_reminder', reminder: rem } }), runId);
     logStep(runId, 'core', 'completed', `Reminder set (${reminderCmd.humanDelay})`, rem.message);
+    unregisterRun(runId);
+    return getJarvisRun(userId, runId);
+  }
+
+  // Lost Phone / Live Location Tracking & WhatsApp Location Share
+  const lowerPrompt = opts.prompt.toLowerCase();
+  const isLostOrShareLocation =
+    /\b(phone\s+chori|mobile\s+chori|lost\s+phone|find\s+my\s+phone|phone\s+ki\s+location|mobile\s+ki\s+location|live\s+location\s+(?:bhej|share|send|dikha|bata)|meri\s+location\s+(?:bhej|share|send))\b/i.test(lowerPrompt) ||
+    /फोन\s*चोरी|मोबाइल\s*की\s*लोकेशन|लाइव\s*लोकेशन\s*(?:भेज|शेयर)/.test(opts.prompt);
+
+  if (isLostOrShareLocation) {
+    setLostMode(userId, true);
+    const locs = listDeviceLocations(userId);
+    const latest = locs[0];
+
+    // Check if user wants to share location to a specific person/number on WhatsApp
+    const shareMatch =
+      opts.prompt.match(/\b([a-zA-Z\u0900-\u097F0-9+]{2,30})\s+(?:ko|to)\s+(?:meri\s+|apni\s+)?(?:live\s+)?location/i) ||
+      opts.prompt.match(/\b(?:send|share|bhej)\s+(?:live\s+)?location\s+(?:to|ko)\s+([a-zA-Z\u0900-\u097F0-9+]{2,30})/i);
+    const recipient = shareMatch?.[1]?.trim() || '';
+
+    if (!latest) {
+      const noLocReply =
+        'Maine **Lost-Phone Tracking Mode ON** kar diya hai! Lekin abhi tak aapke phone se koi GPS location server par nahi aayi hai.\n\n' +
+        '**Kaam karne ke liye:** Phone mein **JARVIS Android Companion App** par isi Gmail se login hona chahiye, **Location permission** allowed honi chahiye, aur phone ON + Internet se connected hona chahiye.';
+      db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(noLocReply, runId);
+      unregisterRun(runId);
+      return getJarvisRun(userId, runId);
+    }
+
+    const mapsUrl = `https://maps.google.com/?q=${latest.lat},${latest.lng}`;
+    const batStr = latest.battery_pct >= 0 ? ` · Battery: **${latest.battery_pct}%**${latest.charging ? '⚡' : ''}` : '';
+    let waNote = '';
+    if (recipient && !/^(mujhe|me|mere|apne)$/i.test(recipient)) {
+      const locMsg = `📍 Live Location (${latest.device_name}): ${mapsUrl}${latest.battery_pct >= 0 ? ` (Battery: ${latest.battery_pct}%)` : ''}`;
+      const waSent = await sendDirectWhatsAppViaBaileys(userId, recipient, locMsg);
+      waNote = waSent.sent
+        ? `\n\n✅ **WhatsApp par ${waSent.matchedName || recipient} ko live location bhej di gayi hai!**`
+        : `\n\n🔗 WhatsApp par manual bhejne ke liye: [Open WhatsApp Share](https://wa.me/?text=${encodeURIComponent(locMsg)})`;
+    }
+
+    const reply =
+      `📍 **Lost-Phone Live Location Found (${latest.device_name})**\n` +
+      `- **Google Maps:** [Open Live Location](${mapsUrl})\n` +
+      `- **Coordinates:** \`${latest.lat.toFixed(5)}, ${latest.lng.toFixed(5)}\`${batStr}\n` +
+      `- **Last Updated:** \`${latest.updated_at} UTC\`\n` +
+      `- **Lost Mode:** **ACTIVE** (phone har 15 second mein naya GPS ping bhejega jab tak ON aur internet par hai).${waNote}`;
+    db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+    logStep(runId, 'core', 'completed', 'Lost-Phone Live Location Retrieved', mapsUrl);
     unregisterRun(runId);
     return getJarvisRun(userId, runId);
   }

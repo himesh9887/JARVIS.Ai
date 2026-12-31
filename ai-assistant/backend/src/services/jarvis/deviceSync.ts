@@ -59,3 +59,79 @@ export function createDeviceHandoffTask(
   writeAudit('jarvis.device.handoff', { userId, resource: id, details: { targetPlatform } });
   return { id, targetPlatform, prompt, status: 'pending' };
 }
+
+export interface DeviceLocationRecord {
+  user_id: string;
+  device_id: string;
+  device_name: string;
+  lat: number;
+  lng: number;
+  accuracy: number;
+  battery_pct: number;
+  charging: number;
+  updated_at: string;
+}
+
+export function upsertDeviceLocation(
+  userId: string,
+  payload: {
+    deviceId: string;
+    deviceName?: string;
+    lat: number;
+    lng: number;
+    accuracy?: number;
+    batteryPct?: number;
+    charging?: boolean;
+  }
+) {
+  const db = getDb();
+  const deviceId = String(payload.deviceId || 'primary-phone').trim().slice(0, 80);
+  const deviceName = String(payload.deviceName || 'Mobile Phone').trim().slice(0, 80);
+  db.prepare(`
+    INSERT INTO jarvis_device_locations (user_id, device_id, device_name, lat, lng, accuracy, battery_pct, charging, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(user_id, device_id) DO UPDATE SET
+      device_name = excluded.device_name,
+      lat = excluded.lat,
+      lng = excluded.lng,
+      accuracy = excluded.accuracy,
+      battery_pct = excluded.battery_pct,
+      charging = excluded.charging,
+      updated_at = datetime('now')
+  `).run(
+    userId,
+    deviceId,
+    deviceName,
+    payload.lat,
+    payload.lng,
+    Number(payload.accuracy || 0),
+    Number.isFinite(Number(payload.batteryPct)) ? Math.round(Number(payload.batteryPct)) : -1,
+    payload.charging ? 1 : 0
+  );
+  return db
+    .prepare('SELECT * FROM jarvis_device_locations WHERE user_id = ? AND device_id = ?')
+    .get(userId, deviceId) as unknown as DeviceLocationRecord;
+}
+
+export function listDeviceLocations(userId: string): DeviceLocationRecord[] {
+  return getDb()
+    .prepare('SELECT * FROM jarvis_device_locations WHERE user_id = ? ORDER BY updated_at DESC LIMIT 10')
+    .all(userId) as unknown as DeviceLocationRecord[];
+}
+
+export function getLostMode(userId: string): boolean {
+  const row = getDb()
+    .prepare('SELECT lost_mode FROM jarvis_settings WHERE user_id = ?')
+    .get(userId) as { lost_mode?: number } | undefined;
+  return Boolean(row?.lost_mode);
+}
+
+export function setLostMode(userId: string, enabled: boolean): boolean {
+  getDb().prepare(`
+    INSERT INTO jarvis_settings (user_id, lost_mode, updated_at)
+    VALUES (?, ?, datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET lost_mode = excluded.lost_mode, updated_at = datetime('now')
+  `).run(userId, enabled ? 1 : 0);
+  writeAudit('jarvis.device.lost_mode', { userId, details: { enabled } });
+  return enabled;
+}

@@ -1,5 +1,6 @@
 package com.aura.jarvis
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,10 +9,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -23,6 +28,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -69,6 +75,8 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
     private var pendingSpeech: String? = null
     private var activeRingtone: Ringtone? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lastLocationSentAt = 0L
+    private var lostModeActive = false
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -272,6 +280,58 @@ class JarvisUrgentAlertService : Service(), TextToSpeech.OnInitListener {
                 }
             }
             rConn.disconnect()
+        } catch (_: Exception) {}
+
+        // Report GPS location every 60s (or every 15s in Lost Mode) if user granted Location permission
+        val intervalMs = if (lostModeActive) 15_000L else 60_000L
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastLocationSentAt >= intervalMs) {
+            lastLocationSentAt = nowMs
+            reportDeviceLocationIfPermitted(apiBase, token)
+        }
+    }
+
+    private fun reportDeviceLocationIfPermitted(apiBase: String, token: String) {
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return
+
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            var best: Location? = null
+            if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                best = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            }
+            if (best == null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                best = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            }
+            if (best == null) return
+
+            val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val payload = JSONObject()
+                .put("deviceId", "${Build.MANUFACTURER}_${Build.MODEL}".replace(" ", "_"))
+                .put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}")
+                .put("lat", best.latitude)
+                .put("lng", best.longitude)
+                .put("accuracy", best.accuracy.toDouble())
+                .put("batteryPct", pct)
+                .put("charging", bm.isCharging)
+
+            val conn = (URL("$apiBase/api/jarvis/devices/location").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 4000
+                readTimeout = 4000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-session-token", token)
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode in 200..299) {
+                val resp = JSONObject(conn.inputStream.bufferedReader().readText())
+                lostModeActive = resp.optBoolean("lostMode", false)
+            }
+            conn.disconnect()
         } catch (_: Exception) {}
     }
 

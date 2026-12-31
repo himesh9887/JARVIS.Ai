@@ -16,7 +16,15 @@ import {
   recordMobileActionResult,
   validateAndFormatPhone,
 } from '../services/jarvis/mobileOperator.js';
-import { createDeviceHandoffTask, listUserDevices, registerUserDevice } from '../services/jarvis/deviceSync.js';
+import {
+  createDeviceHandoffTask,
+  getLostMode,
+  listDeviceLocations,
+  listUserDevices,
+  registerUserDevice,
+  setLostMode,
+  upsertDeviceLocation,
+} from '../services/jarvis/deviceSync.js';
 import { callDesktopAgent, DEFAULT_DESKTOP_PERMISSIONS, getDesktopAgentStatus, getUserDesktopPermissions } from '../services/jarvis/desktopBridge.js';
 import { checkSingleMonitor, collectSystemMetrics } from '../services/jarvis/systemMonitor.js';
 import { analyzeScreenImage, isVisionConfigured } from '../services/jarvis/screenAnalyzer.js';
@@ -1097,6 +1105,41 @@ jarvisRouter.post('/devices/handoff', (req, res) => {
   if (!prompt) { res.status(400).json({ error: 'Task prompt is required.' }); return; }
   const task = createDeviceHandoffTask(req.user!.id, targetPlatform, prompt);
   res.json({ ok: true, task });
+});
+
+jarvisRouter.get('/devices/location', (req, res) => {
+  res.json({
+    lostMode: getLostMode(req.user!.id),
+    locations: listDeviceLocations(req.user!.id),
+  });
+});
+
+jarvisRouter.post('/devices/location', (req, res) => {
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    res.status(400).json({ error: 'Valid lat and lng coordinates are required.' });
+    return;
+  }
+  const loc = upsertDeviceLocation(req.user!.id, {
+    deviceId: String(req.body?.deviceId || 'primary-phone'),
+    deviceName: String(req.body?.deviceName || 'Mobile Phone'),
+    lat,
+    lng,
+    accuracy: Number(req.body?.accuracy || 0),
+    batteryPct: req.body?.batteryPct !== undefined ? Number(req.body.batteryPct) : -1,
+    charging: Boolean(req.body?.charging),
+  });
+  res.json({ ok: true, location: loc, lostMode: getLostMode(req.user!.id) });
+});
+
+jarvisRouter.post('/devices/lost-mode', (req, res) => {
+  const enabled = Boolean(req.body?.enabled);
+  res.json({
+    ok: true,
+    lostMode: setLostMode(req.user!.id, enabled),
+    locations: listDeviceLocations(req.user!.id),
+  });
 });
 
 // ---- User-scoped JARVIS Audit Log ----

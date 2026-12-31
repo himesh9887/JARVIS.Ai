@@ -383,6 +383,18 @@ function initSchema(db: DatabaseSync): void {
       acknowledged INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS jarvis_device_locations (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL,
+      device_name TEXT NOT NULL DEFAULT 'Mobile Device',
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      accuracy REAL NOT NULL DEFAULT 0,
+      battery_pct INTEGER NOT NULL DEFAULT -1,
+      charging INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, device_id)
+    );
     CREATE TABLE IF NOT EXISTS jarvis_connections (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -528,6 +540,7 @@ function initSchema(db: DatabaseSync): void {
     'ALTER TABLE users ADD COLUMN access_json TEXT NOT NULL DEFAULT \'{"jarvis":true,"voice":true,"whatsapp":true,"mobile":true,"coding":true,"research":true}\';',
     'ALTER TABLE jarvis_settings ADD COLUMN busy_mode INTEGER NOT NULL DEFAULT 0;',
     "ALTER TABLE jarvis_settings ADD COLUMN busy_note TEXT NOT NULL DEFAULT '';",
+    'ALTER TABLE jarvis_settings ADD COLUMN lost_mode INTEGER NOT NULL DEFAULT 0;',
   ];
   for (const sql of safeAlters) {
     try { db.exec(sql); } catch { /* already exists */ }
