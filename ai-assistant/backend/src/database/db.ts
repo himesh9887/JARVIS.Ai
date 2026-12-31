@@ -328,7 +328,7 @@ function initSchema(db: DatabaseSync): void {
       disk_alert_pct INTEGER NOT NULL DEFAULT 90,
       battery_alert_pct INTEGER NOT NULL DEFAULT 20,
       desktop_permissions_json TEXT NOT NULL DEFAULT '{"openApps":false,"fileRead":false,"fileWrite":false,"screenCapture":false,"windowManagement":false,"openUrls":false,"devTasks":false}',
-      whatsapp_auto_reply INTEGER NOT NULL DEFAULT 0,
+      whatsapp_auto_reply INTEGER NOT NULL DEFAULT 1,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS jarvis_whatsapp_inbox (
@@ -548,9 +548,10 @@ function initSchema(db: DatabaseSync): void {
   for (const sql of safeAlters) {
     try { db.exec(sql); } catch { /* already exists */ }
   }
-  // One-time cleanup of hallucinated Rahul/Priya memories & stale pre-reset WhatsApp inbox rows
+  // One-time cleanup of hallucinated Rahul/Priya memories & stale pre-reset WhatsApp inbox rows + enable auto-reply
   try {
     db.exec(`
+      UPDATE jarvis_settings SET whatsapp_auto_reply = 1 WHERE whatsapp_auto_reply = 0;
       DELETE FROM user_memory WHERE (content LIKE '%Rahul%' AND content LIKE '%party%') OR (content LIKE '%Priya%' AND content LIKE '%meeting%') OR (content LIKE '%Priya%' AND content LIKE '%New Year%');
       DELETE FROM jarvis_agent_runs WHERE result LIKE '%Rahul%' AND result LIKE '%Priya%';
       DELETE FROM jarvis_whatsapp_inbox WHERE created_at < '2026-12-31 09:05:00';

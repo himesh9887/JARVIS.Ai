@@ -403,6 +403,9 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
       session.lastError = null;
       const rawId = sock.user?.id || '';
       session.phone = rawId ? rawId.split(':')[0].split('@')[0] : null;
+      try {
+        getDb().prepare('INSERT OR IGNORE INTO jarvis_settings (user_id, whatsapp_auto_reply) VALUES (?, 1)').run(userId);
+      } catch { /* ignore */ }
       session.pushName = sock.user?.name || null;
       writeAudit('jarvis.whatsapp.connected', { userId, details: { phone: session.phone } });
     }
@@ -552,7 +555,15 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
       const id = newId('wa');
       if (autoReply && session.sock && session.status === 'connected') {
         try {
-          await session.sock.sendMessage(jid, { text: suggestedReply });
+          try {
+            await session.sock.sendMessage(jid, { text: suggestedReply });
+          } catch (primaryErr) {
+            if (senderPhone && !jid.endsWith('@s.whatsapp.net')) {
+              await session.sock.sendMessage(`${senderPhone}@s.whatsapp.net`, { text: suggestedReply });
+            } else {
+              throw primaryErr;
+            }
+          }
           db.prepare(`
             INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, final_reply, status, replied_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto_sent', datetime('now'))
