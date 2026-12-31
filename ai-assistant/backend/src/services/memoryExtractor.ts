@@ -2,6 +2,7 @@ import { getDb } from '../database/db.js';
 import { newId } from '../utils/crypto.js';
 import { writeAudit } from '../utils/audit.js';
 import { generateWithFallback } from '../providers/aiOrchestrator.js';
+import { buildSemanticVector, cosineSimilarity, upsertMemoryToPinecone } from './vectorMemory.js';
 
 export type MemoryCategory =
   | 'identity'
@@ -147,9 +148,11 @@ export function autoSaveMemoriesFromPrompt(userId: string, prompt: string): Extr
   for (const item of candidates) {
     const key = item.content.toLowerCase().trim();
     if (existingSet.has(key)) continue;
-    ins.run(newId('mem'), userId, item.content, item.category);
+    const id = newId('mem');
+    ins.run(id, userId, item.content, item.category);
     existingSet.add(key);
     saved.push(item);
+    void upsertMemoryToPinecone(userId, id, item.content, item.category, new Date().toISOString());
   }
 
   if (saved.length > 0) {
@@ -207,8 +210,10 @@ export async function aiExtractAndSaveImportantMemories(userId: string, userProm
       const content = cleanFact(String(item?.content || ''));
       const cat = allowed.has(item?.category) ? (item.category as MemoryCategory) : 'fact';
       if (content.length < 6 || existingSet.has(content.toLowerCase())) continue;
-      ins.run(newId('mem'), userId, content, cat);
+      const id = newId('mem');
+      ins.run(id, userId, content, cat);
       existingSet.add(content.toLowerCase());
+      void upsertMemoryToPinecone(userId, id, content, cat, new Date().toISOString());
     }
   } catch {
     // Never fail main chat if background memory extraction fails
@@ -232,11 +237,13 @@ export function recallRelevantMemories(userId: string, query: string, limit = 30
     .split(/[^a-z0-9\u0900-\u097F]+/)
     .filter((w) => w.length >= 3);
 
+  const qVec = buildSemanticVector(query);
   const scored = all.map((m, idx) => {
     const low = m.content.toLowerCase();
-    let score = idx < 12 ? 2 : 0; // always keep recent context
+    let score = idx < 10 ? 1.5 : 0;
+    score += cosineSimilarity(qVec, buildSemanticVector(m.content)) * 6;
     for (const w of words) {
-      if (low.includes(w)) score += 5;
+      if (low.includes(w)) score += 4;
     }
     if (m.category === 'identity' || m.category === 'live_status') score += 3;
     return { m, score };

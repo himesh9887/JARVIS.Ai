@@ -196,3 +196,47 @@ voiceRouter.get('/convai/session', async (_req, res) => {
     res.status(err?.statusCode || 502).json({ error: err?.message || 'Failed to prepare ConvAI session' });
   }
 });
+
+/**
+ * OpenAI Whisper Speech-to-Text endpoint (`POST /api/voice/transcribe`).
+ * Accepts `{ audioBase64, mimeType?, language? }` and transcribes via `whisper-1`.
+ */
+voiceRouter.post('/transcribe', async (req, res) => {
+  if (!env.openaiApiKey) {
+    res.status(503).json({
+      configured: false,
+      error: 'Whisper STT requires OPENAI_API_KEY in backend/.env. Browser Web Speech API remains active.',
+    });
+    return;
+  }
+  const audioBase64 = String(req.body?.audioBase64 || '').trim();
+  if (!audioBase64) {
+    res.status(400).json({ error: 'audioBase64 is required.' });
+    return;
+  }
+  try {
+    const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
+    const buf = Buffer.from(cleanB64, 'base64');
+    const mime = String(req.body?.mimeType || 'audio/webm');
+    const ext = mime.includes('mp4') ? 'mp4' : mime.includes('wav') ? 'wav' : 'webm';
+    const form = new FormData();
+    form.append('file', new Blob([buf], { type: mime }), `voice.${ext}`);
+    form.append('model', 'whisper-1');
+    if (req.body?.language) form.append('language', String(req.body.language));
+
+    const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.openaiApiKey}` },
+      body: form,
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = (await resp.json()) as any;
+    if (!resp.ok) {
+      res.status(502).json({ error: data?.error?.message || `Whisper HTTP ${resp.status}` });
+      return;
+    }
+    res.json({ ok: true, provider: 'whisper-1', text: String(data?.text || '') });
+  } catch (e: any) {
+    res.status(502).json({ error: e?.message || 'Whisper transcription failed.' });
+  }
+});

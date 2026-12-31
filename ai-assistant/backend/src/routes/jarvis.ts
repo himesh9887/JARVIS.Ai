@@ -1,3 +1,6 @@
+import { env } from '../config/env.js';
+import { isPineconeConfigured } from '../services/vectorMemory.js';
+import { listGitHubRepos, pushFileToGitHub, sendSlackWebhook, sendWhatsAppWebhook } from '../services/jarvis/actionApis.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { getDb } from '../database/db.js';
@@ -924,6 +927,72 @@ jarvisRouter.get('/hub/calendar/events', async (req, res) => {
     res.json({ events });
   } catch (e: any) {
     res.status(400).json({ error: e?.message || 'Could not load calendar.' });
+  }
+});
+
+jarvisRouter.get('/hub/capabilities', (_req, res) => {
+  res.json({
+    vectorMemory: { pinecone: isPineconeConfigured(), localSemantic: true },
+    toolingApis: {
+      github: Boolean(env.githubToken),
+      slackWebhook: Boolean(env.slackWebhookUrl),
+      whatsappWebhook: Boolean(env.whatsappWebhookUrl),
+      googleCalendar: true,
+    },
+    multimodal: {
+      vision: isVisionConfigured(),
+      whisperStt: Boolean(env.openaiApiKey),
+      elevenlabsTts: Boolean(env.elevenlabsApiKey),
+    },
+  });
+});
+
+jarvisRouter.get('/hub/github/repos', async (_req, res) => {
+  try {
+    const repos = await listGitHubRepos();
+    res.json({ repos });
+  } catch (e: any) {
+    res.status(400).json({ error: e?.message || 'GitHub repos failed.' });
+  }
+});
+
+jarvisRouter.post('/hub/github/push', async (req, res) => {
+  const schema = z.object({
+    owner: z.string().min(1),
+    repo: z.string().min(1),
+    filePath: z.string().min(1),
+    content: z.string(),
+    message: z.string().min(1).default('Update via JARVIS'),
+    branch: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: 'owner, repo, filePath, and content are required.' }); return; }
+  try {
+    const r = await pushFileToGitHub(parsed.data);
+    res.json(r);
+  } catch (e: any) {
+    res.status(400).json({ error: e?.message || 'GitHub push failed.' });
+  }
+});
+
+jarvisRouter.post('/hub/slack/send', async (req, res) => {
+  const text = String(req.body?.text || '').trim();
+  const webhookUrl = typeof req.body?.webhookUrl === 'string' ? req.body.webhookUrl : undefined;
+  if (!text) { res.status(400).json({ error: 'Message text is required.' }); return; }
+  try {
+    const r = await sendSlackWebhook(text, webhookUrl);
+    res.json(r);
+  } catch (e: any) {
+    res.status(400).json({ error: e?.message || 'Slack webhook failed.' });
+  }
+});
+
+jarvisRouter.post('/hub/whatsapp-webhook/send', async (req, res) => {
+  try {
+    const r = await sendWhatsAppWebhook(req.body || {});
+    res.json(r);
+  } catch (e: any) {
+    res.status(400).json({ error: e?.message || 'WhatsApp webhook failed.' });
   }
 });
 

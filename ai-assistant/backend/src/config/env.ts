@@ -45,5 +45,11 @@ export const env = {
   homeAssistantUrl: process.env.HOME_ASSISTANT_URL || '',
   homeAssistantToken: process.env.HOME_ASSISTANT_TOKEN || '',
 
+  pineconeApiKey: process.env.PINECONE_API_KEY || '',
+  pineconeIndexHost: (process.env.PINECONE_INDEX_HOST || '').replace(/\/+$/, ''),
+  githubToken: process.env.GITHUB_TOKEN || '',
+  slackWebhookUrl: process.env.SLACK_WEBHOOK_URL || '',
+  whatsappWebhookUrl: process.env.WHATSAPP_WEBHOOK_URL || '',
+
   stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
 };

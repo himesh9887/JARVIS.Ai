@@ -21,6 +21,7 @@ import {
 } from './whatsappBridge.js';
 import { createReminder, parseReminderCommand } from './reminders.js';
 import { listDeviceLocations, setLostMode } from './deviceSync.js';
+import { listGitHubRepos, sendSlackWebhook } from './actionApis.js';
 import { generateProjectDocumentationPdf } from './pdfDocs.js';
 import { getOrderPlatformMeta, parseOrderCommand, runOrderAssistant } from './orderAssistant.js';
 import { parseMobileOperatorIntent } from './mobileOperator.js';
@@ -806,6 +807,35 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       `- **Lost Mode:** **ACTIVE** (phone har 15 second mein naya GPS ping bhejega jab tak ON aur internet par hai).${waNote}`;
     db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
     logStep(runId, 'core', 'completed', 'Lost-Phone Live Location Retrieved', mapsUrl);
+    unregisterRun(runId);
+    return getJarvisRun(userId, runId);
+  }
+
+  // Level 2 Tooling: Slack Team Update / GitHub Repo List
+  if (/^(?:slack|team)\s+(?:par|pe|to|update)\b/i.test(lowerPrompt) || /\bslack\s+par\s+.*(?:bhej|send|update)/i.test(lowerPrompt)) {
+    const msgText = opts.prompt.replace(/^(?:slack|team)\s*(?:par|pe|ko|to|update|message|bhej|send|:|-)+\s*/i, '').trim() || opts.prompt;
+    try {
+      await sendSlackWebhook(msgText);
+      const reply = `✅ **Slack Team Update Sent:** "${msgText}"`;
+      db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+    } catch (e: any) {
+      const reply = `Slack update nahi bhej paya: ${e?.message}. (\`SLACK_WEBHOOK_URL\` \`backend/.env\` mein add karein.)`;
+      db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+    }
+    unregisterRun(runId);
+    return getJarvisRun(userId, runId);
+  }
+  if (/\bgithub\s+repos?\b/i.test(lowerPrompt)) {
+    try {
+      const repos = await listGitHubRepos();
+      const reply = repos.length
+        ? `**Your GitHub Repositories:**\n${repos.map((r) => `- [${r.fullName}](${r.url}) (${r.private ? 'Private' : 'Public'})`).join('\n')}`
+        : 'No GitHub repositories found.';
+      db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+    } catch (e: any) {
+      const reply = `GitHub repos load nahi ho paaye: ${e?.message}. (\`GITHUB_TOKEN\` \`backend/.env\` mein add karein.)`;
+      db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+    }
     unregisterRun(runId);
     return getJarvisRun(userId, runId);
   }
