@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
@@ -309,7 +310,7 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
       auth: state,
       logger: silentLogger,
       printQRInTerminal: false,
-      browser: ['JARVIS AI', 'Chrome', '126.0.0'],
+      browser: Browsers.ubuntu('Chrome'),
       markOnlineOnConnect: false,
       syncFullHistory: false,
       keepAliveIntervalMs: 20000,

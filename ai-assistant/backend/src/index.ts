@@ -45,7 +45,7 @@ export function createApp() {
   app.use('/api/', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }));
 
   app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'aura-ai-backend', env: env.nodeEnv });
+    res.json({ status: 'ok', service: 'aura-ai-backend', env: env.nodeEnv, build: 'wa-persistent-v2' });
   });
 
   app.use('/api/shared', sharedRouter);
