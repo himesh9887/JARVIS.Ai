@@ -95,6 +95,26 @@ class MainActivity : AppCompatActivity() {
         }
         webView.addJavascriptInterface(AuraAndroidBridge(this), "AuraAndroidBridge")
         webView.loadUrl(getString(R.string.aura_web_url))
+
+        JarvisBackgroundVoiceService.onCommandListener = { transcript ->
+            if (::webView.isInitialized) {
+                webView.post {
+                    val escaped = JSONObject.quote(transcript)
+                    webView.evaluateJavascript(
+                        "window.__onNativeBackgroundVoiceCommand && window.__onNativeBackgroundVoiceCommand($escaped);",
+                        null
+                    )
+                }
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        JarvisBackgroundVoiceService.onCommandListener = null
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -479,5 +499,39 @@ class MainActivity : AppCompatActivity() {
             ctx.startService(svc)
             return true
         }
+
+        @JavascriptInterface
+        fun startBackgroundVoiceService(apiBase: String, token: String, userName: String): Boolean {
+            val prefs = ctx.getSharedPreferences(JarvisBackgroundVoiceService.PREFS, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(JarvisBackgroundVoiceService.KEY_API_BASE, apiBase.trim().trimEnd('/'))
+                .putString(JarvisBackgroundVoiceService.KEY_TOKEN, token.trim())
+                .putString(JarvisBackgroundVoiceService.KEY_USER_NAME, userName.trim().ifBlank { "Himesh" })
+                .putBoolean(JarvisBackgroundVoiceService.KEY_ENABLED, true)
+                .apply()
+            val svc = Intent(ctx, JarvisBackgroundVoiceService::class.java).apply {
+                action = JarvisBackgroundVoiceService.ACTION_START
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(svc)
+            } else {
+                ctx.startService(svc)
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun stopBackgroundVoiceService(): Boolean {
+            val prefs = ctx.getSharedPreferences(JarvisBackgroundVoiceService.PREFS, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(JarvisBackgroundVoiceService.KEY_ENABLED, false).apply()
+            val svc = Intent(ctx, JarvisBackgroundVoiceService::class.java).apply {
+                action = JarvisBackgroundVoiceService.ACTION_STOP
+            }
+            ctx.startService(svc)
+            return true
+        }
+
+        @JavascriptInterface
+        fun isBackgroundVoiceRunning(): Boolean = JarvisBackgroundVoiceService.isRunning
     }
 }

@@ -3,12 +3,18 @@ import {
   Mic, MicOff, Volume2, Square, Send, OctagonX, ShieldAlert, CheckCircle2, AlertCircle,
   Activity, Eye, Workflow, Home, Lock, Users, Radio, Monitor, MessageSquare,
   Volume1, VolumeX, Play, Sun, Moon, Camera, LockKeyhole, Sparkles, Brain,
-  Copy, Globe, Code2, Cpu, Smile, Youtube, MessageCircle, Link2, Smartphone, BookUser,
+  Copy, Globe, Code2, Cpu, Youtube, MessageCircle, Link2, Smartphone, BookUser,
+  FolderOpen, Search, AppWindow, Zap, PhoneCall, MoreHorizontal,
 } from 'lucide-react';
 import { api, previewVoice, synthesizeTts } from '../../services/api';
 import { speakWithBrowserVoice, type VoiceGenderFilter } from '../../utils/browserVoice';
 import { toHinglish } from '../../utils/hinglish';
-import { setMobileTorch } from '../../utils/nativeBridge';
+import {
+  isNativeBackgroundVoiceRunning,
+  setMobileTorch,
+  startNativeBackgroundVoice,
+  stopNativeBackgroundVoice,
+} from '../../utils/nativeBridge';
 import MarkdownBlock from '../MarkdownBlock';
 import JarvisVisualizer from './JarvisVisualizer';
 import JarvisSystemPanel from './JarvisSystemPanel';
@@ -34,15 +40,6 @@ interface ChatEntry {
 const DEFAULT_PERMS: JarvisDesktopPermissions = {
   openApps: false, fileRead: false, fileWrite: false, screenCapture: false, windowManagement: false, openUrls: false, devTasks: false,
 };
-
-const QUICK_ACTIONS = [
-  { label: 'Friendly Chat', desc: 'Casual dost jaise baat', prompt: 'Hey! Kaise ho? Thoda casual baat karte hain', Icon: Smile, color: 'text-emerald-300 border-emerald-500/25 bg-emerald-500/10' },
-  { label: 'Web Research', desc: 'Latest live news', prompt: 'Google par latest AI news search karo', Icon: Globe, color: 'text-sky-300 border-sky-500/25 bg-sky-500/10' },
-  { label: 'System Status', desc: 'CPU, RAM & Battery', prompt: 'Check my CPU, RAM, disk and battery status', Icon: Cpu, color: 'text-cyan-300 border-cyan-500/25 bg-cyan-500/10' },
-  { label: 'Coding Help', desc: 'Debug & write code', prompt: 'Explain async/await in Python with a short example', Icon: Code2, color: 'text-indigo-300 border-indigo-500/25 bg-indigo-500/10' },
-  { label: 'Open YouTube', desc: 'Launch in browser', prompt: 'open youtube', Icon: Youtube, color: 'text-rose-300 border-rose-500/25 bg-rose-500/10' },
-  { label: 'Open WhatsApp', desc: 'Launch desktop app', prompt: 'open whatsapp', Icon: MessageCircle, color: 'text-green-300 border-green-500/25 bg-green-500/10' },
-];
 
 export default function JarvisDashboard({
   userName,
@@ -895,12 +892,30 @@ export default function JarvisDashboard({
     try { localStorage.setItem('jarvis_talk_on', next ? '1' : '0'); } catch { /* ignore */ }
     void saveSettings({ continuous_voice: next });
     if (next) {
+      const apiBase = ((import.meta as any).env?.VITE_API_BASE || window.location.origin).replace(/\/+$/, '');
+      const token = (() => { try { return localStorage.getItem('aura_session_token') || ''; } catch { return ''; } })();
+      startNativeBackgroundVoice(apiBase, token, firstName);
       startListening();
     } else {
+      stopNativeBackgroundVoice();
       killRecognition();
       if (phase === 'listening') setPhase('standby');
     }
   }
+
+  const executeCommandRef = useRef(executeCommand);
+  executeCommandRef.current = executeCommand;
+
+  useEffect(() => {
+    (window as any).__onNativeBackgroundVoiceCommand = (transcript: string) => {
+      if (transcript && transcript.trim()) {
+        void executeCommandRef.current(transcript.trim(), true);
+      }
+    };
+    return () => {
+      try { delete (window as any).__onNativeBackgroundVoiceCommand; } catch { /* ignore */ }
+    };
+  }, []);
 
   // Keep Screen Wake Lock & auto-resume Talk On when returning from background/Recents until explicitly turned off
   useEffect(() => {
@@ -1195,96 +1210,184 @@ export default function JarvisDashboard({
         <div className="relative z-10 flex-1 min-h-0 h-full min-w-0 w-full grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Main Column: Fixed Premium Hero at top + Instagram-style scrollable Chat + Fixed Composer at bottom */}
           <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0 h-full min-w-0 w-full overflow-hidden">
-            {/* Fixed Liquid Glass Hero Orb & Quick Actions Card */}
-            <div className="relative z-20 shrink-0 px-2.5 sm:px-5 md:px-7 pt-2.5 pb-2 border-b border-white/[0.12] bg-[#06090f]/45 backdrop-blur-2xl">
+            {/* Fixed Liquid Glass Arc-Reactor Hero & Feature Grid */}
+            <div className="relative z-20 shrink-0 px-2.5 sm:px-5 md:px-7 pt-2 pb-2 border-b border-white/[0.12] bg-[#06090f]/55 backdrop-blur-2xl max-h-[54vh] overflow-y-auto">
               <div className="max-w-4xl w-full min-w-0 mx-auto">
-                <div className="liquid-glass-card jarvis-sheen relative overflow-hidden rounded-3xl p-3.5 sm:p-5">
+                <div className="liquid-glass-card jarvis-sheen relative overflow-hidden rounded-3xl p-3 sm:p-4">
                   <div className="jarvis-orb-1 pointer-events-none absolute -top-16 -right-16 w-64 h-64 rounded-full bg-cyan-400/25 blur-3xl" />
                   <div className="jarvis-orb-2 pointer-events-none absolute -bottom-16 -left-16 w-56 h-56 rounded-full bg-indigo-400/25 blur-3xl" />
                   {/* Top Holographic Scanning Beam */}
                   <div className="pointer-events-none absolute top-0 inset-x-0 h-[2px] overflow-hidden">
                     <div className="jarvis-scan-line h-full w-1/2 bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_12px_rgba(34,211,238,0.9)]" />
                   </div>
-                  {/* Subtle HUD Corner Brackets */}
-                  <div className="pointer-events-none absolute top-2.5 left-2.5 w-3 h-3 border-t-2 border-l-2 border-cyan-400/45 rounded-tl-md" />
-                  <div className="pointer-events-none absolute top-2.5 right-2.5 w-3 h-3 border-t-2 border-r-2 border-indigo-400/45 rounded-tr-md" />
+                  {/* HUD Corner Brackets */}
+                  <div className="pointer-events-none absolute top-2.5 left-2.5 w-3 h-3 border-t-2 border-l-2 border-cyan-400/50 rounded-tl-md" />
+                  <div className="pointer-events-none absolute top-2.5 right-2.5 w-3 h-3 border-t-2 border-r-2 border-indigo-400/50 rounded-tr-md" />
 
-                  <div className="relative flex flex-row items-center gap-3 sm:gap-5">
-                    <div className="relative shrink-0">
-                      {/* Dual Counter-Rotating Holographic Orbital Rings around Orb */}
-                      <div className="jarvis-hud-ring pointer-events-none -inset-1.5 absolute rounded-full border border-dashed border-cyan-400/35" />
-                      <div className="jarvis-hud-ring-reverse pointer-events-none -inset-3 absolute rounded-full border border-dotted border-indigo-400/30" />
-                      <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="compact" />
-                    </div>
-                    <div className="relative flex-1 text-left space-y-1.5 min-w-0">
-                      {/* Animated HUD Neural Strip Above "Hey, Himesh" */}
-                      <div className="relative flex items-center gap-2 pb-0.5">
-                        <span className="relative flex h-2 w-2 shrink-0">
-                          <span className="jarvis-ping-ring absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.9)]" />
-                        </span>
-                        <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.18em] text-cyan-200/90">
-                          JARVIS NEURAL HUD
-                        </span>
-                        {/* 7-Bar Flowing Holographic Waveform */}
-                        <span className="inline-flex items-center gap-[3px] h-3.5 px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-cyan-400/20" aria-hidden="true">
-                          {[0, 0.15, 0.3, 0.45, 0.2, 0.35, 0.1].map((delay, idx) => (
-                            <span
-                              key={idx}
-                              style={{ animation: `jarvis-wave-bar ${phase === 'standby' ? '1.35s' : '0.65s'} ease-in-out ${delay}s infinite` }}
-                              className={`w-[2px] h-full rounded-full ${
-                                idx % 3 === 0 ? 'bg-cyan-300' : idx % 3 === 1 ? 'bg-indigo-300' : 'bg-emerald-300'
-                              }`}
-                            />
-                          ))}
-                        </span>
-                        <span className="hidden sm:inline-block h-[1px] flex-1 bg-gradient-to-r from-cyan-400/40 via-indigo-400/25 to-transparent" />
+                  {/* Top Row: Left JARVIS Branding | Center Arc-Reactor Core | Right Status Widget */}
+                  <div className="relative grid grid-cols-12 items-center gap-2 sm:gap-3">
+                    {/* Left Branding */}
+                    <div className="col-span-4 sm:col-span-4 flex flex-col items-start gap-1 min-w-0">
+                      <div className="text-sm sm:text-xl font-black tracking-[0.16em] bg-gradient-to-r from-cyan-300 via-sky-200 to-indigo-300 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(34,211,238,0.5)]">
+                        JARVIS
                       </div>
-
-                      {/* Animated Liquid Glow Ribbon Behind "Hey, Himesh" */}
-                      <div className="jarvis-text-aura pointer-events-none -inset-x-2 -inset-y-1 absolute rounded-2xl bg-gradient-to-r from-cyan-400/20 via-indigo-400/20 to-emerald-400/20 blur-xl" />
-                      <div className="relative flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <h3 className="jarvis-text-shimmer text-lg sm:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-white via-cyan-200 to-indigo-300 bg-clip-text text-transparent drop-shadow-[0_0_16px_rgba(34,211,238,0.35)]">
-                          Hey, {firstName}
-                        </h3>
-                        <span className="inline-flex items-end gap-0.5 h-3.5 px-1" aria-hidden="true">
-                          <span className="w-0.5 h-full rounded-full bg-cyan-300/80 animate-[jarvis-eq_1.1s_ease-in-out_infinite]" />
-                          <span className="w-0.5 h-full rounded-full bg-indigo-300/80 animate-[jarvis-eq_0.8s_ease-in-out_0.2s_infinite]" />
-                          <span className="w-0.5 h-full rounded-full bg-emerald-300/80 animate-[jarvis-eq_1.3s_ease-in-out_0.4s_infinite]" />
-                        </span>
-                        <span className={`liquid-glass-pill inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                          status?.desktopAgent?.connected
-                            ? 'text-cyan-200 border-cyan-400/45'
-                            : 'text-slate-200'
-                        }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400 animate-pulse' : 'bg-slate-300 animate-pulse'}`} />
-                          {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud'}
-                        </span>
-                        <span className="liquid-glass-pill inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full text-emerald-300 border-emerald-400/40">
-                          <Volume2 className="w-2.5 h-2.5" /> {activeVoiceLabel}
-                        </span>
-                      </div>
-                      <p className="relative text-[11px] sm:text-[13px] text-slate-200/90 line-clamp-2">
-                        Your Liquid Glass AI co-pilot — WhatsApp, Calls, Songs, Screen Watch aur Laptop/Mobile control ek jagah.
+                      <p className="text-[10px] sm:text-xs text-slate-300/90 leading-tight">
+                        Your Personal AI Co-Pilot
                       </p>
+                      <span className={`liquid-glass-pill inline-flex items-center gap-1.5 text-[9px] sm:text-[10px] font-mono px-2 py-0.5 rounded-full ${
+                        continuousVoice || isNativeBackgroundVoiceRunning()
+                          ? 'text-emerald-300 border-emerald-400/45'
+                          : 'text-cyan-200 border-cyan-400/35'
+                      }`}>
+                        <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                          continuousVoice || isNativeBackgroundVoiceRunning() ? 'bg-emerald-400' : 'bg-cyan-400'
+                        }`} />
+                        {continuousVoice || isNativeBackgroundVoiceRunning() ? 'BG Active' : 'Online'}
+                      </span>
+                    </div>
+
+                    {/* Center Arc-Reactor Core */}
+                    <div className="col-span-4 sm:col-span-4 flex flex-col items-center justify-center">
+                      <div className="relative">
+                        <div className="jarvis-hud-ring pointer-events-none -inset-2 absolute rounded-full border border-dashed border-cyan-400/45" />
+                        <div className="jarvis-hud-ring-reverse pointer-events-none -inset-3.5 absolute rounded-full border border-dotted border-indigo-400/35" />
+                        <div className="pointer-events-none -inset-5 absolute rounded-full bg-cyan-400/15 blur-xl animate-pulse" />
+                        <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="compact" />
+                      </div>
+                    </div>
+
+                    {/* Right Live Device / Voice Glass Widget */}
+                    <div className="col-span-4 sm:col-span-4 flex justify-end min-w-0">
+                      <div className="liquid-glass-pill rounded-2xl px-2.5 py-1.5 sm:px-3 sm:py-2 text-right space-y-0.5 max-w-full">
+                        <div className="flex items-center justify-end gap-1 text-[9px] sm:text-[10px] font-mono text-cyan-200 truncate">
+                          <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400 animate-pulse' : 'bg-slate-400'}`} />
+                          {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud'}
+                        </div>
+                        <div className="text-xs sm:text-sm font-bold text-white truncate">
+                          {metrics ? `CPU ${metrics.cpu.usagePct.toFixed(0)}%` : 'Ready'}
+                        </div>
+                        <div className="inline-flex items-center justify-end gap-1 text-[9px] sm:text-[10px] font-mono text-emerald-300 truncate max-w-full">
+                          <Volume2 className="w-2.5 h-2.5 shrink-0" />
+                          <span className="truncate">{activeVoiceLabel}</span>
+                        </div>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Liquid Glass Quick Action Cards */}
-                  <div className="relative mt-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
-                    {QUICK_ACTIONS.map((a) => (
+                  {/* Flowing Neon Holographic Waveform */}
+                  <div className="relative mt-2.5 flex items-center justify-center gap-[3px] h-4" aria-hidden="true">
+                    {[0.05, 0.2, 0.35, 0.1, 0.45, 0.25, 0.5, 0.15, 0.4, 0.3, 0.08, 0.38, 0.22, 0.48, 0.12, 0.32, 0.18].map((delay, idx) => (
+                      <span
+                        key={idx}
+                        style={{ animation: `jarvis-wave-bar ${phase === 'standby' ? '1.35s' : '0.6s'} ease-in-out ${delay}s infinite` }}
+                        className={`w-[2.5px] h-full rounded-full ${
+                          idx % 3 === 0 ? 'bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.8)]' : idx % 3 === 1 ? 'bg-sky-400' : 'bg-indigo-300'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Centered "Hey, Himesh 👋" Greeting */}
+                  <div className="relative mt-1.5 text-center space-y-0.5">
+                    <div className="jarvis-text-aura pointer-events-none mx-auto max-w-xs -inset-y-1 inset-x-0 absolute rounded-2xl bg-gradient-to-r from-cyan-400/20 via-indigo-400/20 to-emerald-400/20 blur-xl" />
+                    <h3 className="jarvis-text-shimmer relative text-lg sm:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-white via-cyan-200 to-indigo-300 bg-clip-text text-transparent drop-shadow-[0_0_16px_rgba(34,211,238,0.4)]">
+                      Hey, {firstName} <span className="inline-block animate-bounce">👋</span>
+                    </h3>
+                    <p className="relative text-[10px] sm:text-xs text-slate-300/90">
+                      I&apos;m JARVIS — Ready to assist you with anything.
+                    </p>
+                  </div>
+
+                  {/* 4 Glowing Mode Pills (Voice | Wake Word | Vision | Automation) */}
+                  <div className="relative mt-2.5 grid grid-cols-4 gap-1.5 sm:gap-2">
+                    <button
+                      onClick={toggleHandsFree}
+                      className={`liquid-glass-pill flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[10px] sm:text-xs font-semibold transition-all ${
+                        continuousVoice
+                          ? 'border-cyan-300/80 bg-cyan-500/25 text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.4)]'
+                          : 'text-slate-200 hover:border-cyan-400/45'
+                      }`}
+                    >
+                      <Mic className="w-3 h-3 text-cyan-300 shrink-0" />
+                      <span className="truncate">Voice</span>
+                    </button>
+                    <button
+                      onClick={() => void saveSettings({ wake_word_enabled: !globalWakeEnabled, wake_word: wakeWord })}
+                      className={`liquid-glass-pill flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[10px] sm:text-xs font-semibold transition-all ${
+                        globalWakeEnabled
+                          ? 'border-emerald-300/75 bg-emerald-500/20 text-emerald-100 shadow-[0_0_14px_rgba(16,185,129,0.35)]'
+                          : 'text-slate-200 hover:border-cyan-400/45'
+                      }`}
+                    >
+                      <Radio className="w-3 h-3 text-emerald-300 shrink-0" />
+                      <span className="truncate">Wake Word</span>
+                    </button>
+                    <button
+                      onClick={() => setTab('screen')}
+                      className="liquid-glass-pill flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[10px] sm:text-xs font-semibold text-slate-200 hover:border-cyan-400/50 transition-all"
+                    >
+                      <Eye className="w-3 h-3 text-sky-300 shrink-0" />
+                      <span className="truncate">Vision</span>
+                    </button>
+                    <button
+                      onClick={() => setTab('automation')}
+                      className="liquid-glass-pill flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[10px] sm:text-xs font-semibold text-slate-200 hover:border-cyan-400/50 transition-all"
+                    >
+                      <Workflow className="w-3 h-3 text-indigo-300 shrink-0" />
+                      <span className="truncate">Automation</span>
+                    </button>
+                  </div>
+
+                  {/* 12 Liquid Glass Feature Tiles (Chat, WhatsApp, Calls, Camera, Files, Code, Search, Apps, Automation, Devices, BG Voice, More) */}
+                  <div className="relative mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {[
+                      { label: 'Chat', desc: 'Talk, Ask, Plan', Icon: MessageSquare, color: 'text-cyan-300 border-cyan-400/30 bg-cyan-500/15', onClick: () => executeCommand('Hey! Kaise ho? Thoda casual baat karte hain', false) },
+                      { label: 'WhatsApp', desc: 'Message & Calls', Icon: MessageCircle, color: 'text-emerald-300 border-emerald-400/30 bg-emerald-500/15', onClick: () => setTab('whatsapp') },
+                      { label: 'Calls', desc: 'Dial & Manage', Icon: PhoneCall, color: 'text-green-300 border-green-400/30 bg-green-500/15', onClick: () => setTab('contacts') },
+                      { label: 'Camera', desc: 'Scan, Read, Analyze', Icon: Camera, color: 'text-indigo-300 border-indigo-400/30 bg-indigo-500/15', onClick: () => setTab('mobile') },
+                      { label: 'Files', desc: 'Open, Read, Summarize', Icon: FolderOpen, color: 'text-amber-300 border-amber-400/30 bg-amber-500/15', onClick: () => setTab('mobile') },
+                      { label: 'Code', desc: 'Write, Debug, Build', Icon: Code2, color: 'text-sky-300 border-sky-400/30 bg-sky-500/15', onClick: () => executeCommand('Explain async/await in Python with a short example', false) },
+                      { label: 'Search', desc: 'Web, News, Research', Icon: Search, color: 'text-cyan-300 border-cyan-400/30 bg-cyan-500/15', onClick: () => executeCommand('Google par latest AI news search karo', false) },
+                      { label: 'Apps', desc: 'Open Any App', Icon: AppWindow, color: 'text-yellow-300 border-yellow-400/30 bg-yellow-500/15', onClick: () => setTab('mobile') },
+                      { label: 'Automation', desc: 'Routines & Tasks', Icon: Zap, color: 'text-purple-300 border-purple-400/30 bg-purple-500/15', onClick: () => setTab('automation') },
+                      { label: 'Devices', desc: 'PC, Mobile, Smart', Icon: Monitor, color: 'text-teal-300 border-teal-400/30 bg-teal-500/15', onClick: () => setTab('connections') },
+                      { label: 'BG Voice', desc: continuousVoice ? 'Running Always-On' : 'Run in Background', Icon: Radio, color: continuousVoice ? 'text-emerald-200 border-emerald-400/60 bg-emerald-500/25' : 'text-amber-300 border-amber-400/30 bg-amber-500/15', onClick: toggleHandsFree },
+                      { label: 'More', desc: 'All Tools & Agents', Icon: MoreHorizontal, color: 'text-slate-200 border-white/20 bg-white/10', onClick: () => setTab('team') },
+                    ].map((tile) => (
                       <button
-                        key={a.label}
-                        onClick={() => executeCommand(a.prompt, false)}
-                        className="liquid-glass-pill group flex items-center gap-2 rounded-2xl hover:-translate-y-0.5 hover:bg-white/[0.16] hover:border-cyan-300/50 px-2.5 py-2 text-left transition-all duration-200"
+                        key={tile.label}
+                        onClick={tile.onClick}
+                        className="liquid-glass-pill group flex items-center gap-2 rounded-2xl hover:-translate-y-0.5 hover:bg-white/[0.16] hover:border-cyan-300/55 px-2 py-1.5 text-left transition-all duration-200"
                       >
-                        <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl border flex items-center justify-center shrink-0 ${a.color}`}>
-                          <a.Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        <div className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 ${tile.color}`}>
+                          <tile.Icon className="w-3.5 h-3.5" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[11px] sm:text-xs font-semibold text-white truncate group-hover:text-cyan-200 transition">{a.label}</div>
-                          <div className="text-[9px] sm:text-[10px] text-slate-400 truncate">{a.desc}</div>
+                          <div className="text-[11px] font-semibold text-white truncate group-hover:text-cyan-200 transition">{tile.label}</div>
+                          <div className="text-[9px] text-slate-400 truncate">{tile.desc}</div>
                         </div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Quick Actions Strip */}
+                  <div className="relative mt-2 pt-2 border-t border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-300 pr-1">
+                      <Zap className="w-3 h-3" /> Quick:
+                    </span>
+                    {[
+                      { label: 'Open YouTube', prompt: 'open youtube', Icon: Youtube, color: 'text-rose-300' },
+                      { label: 'Send WhatsApp', prompt: 'open whatsapp', Icon: MessageCircle, color: 'text-emerald-300' },
+                      { label: 'System Status', prompt: 'Check my CPU, RAM, disk and battery status', Icon: Cpu, color: 'text-cyan-300' },
+                      { label: "Today's Plan", prompt: 'Mera aaj ka schedule aur pending reminders batao', Icon: Globe, color: 'text-indigo-300' },
+                    ].map((q) => (
+                      <button
+                        key={q.label}
+                        onClick={() => executeCommand(q.prompt, false)}
+                        className="liquid-glass-pill shrink-0 inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[10px] font-medium text-slate-200 hover:border-cyan-300/50 hover:text-white transition"
+                      >
+                        <q.Icon className={`w-3 h-3 ${q.color}`} />
+                        <span>{q.label}</span>
                       </button>
                     ))}
                   </div>
@@ -1299,15 +1402,31 @@ export default function JarvisDashboard({
                   {chat.map((msg) => (
                     <div key={msg.id} className={`aura-fade-up flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                       {msg.role === 'assistant' && (
-                        <div className="liquid-glass-pill w-7 h-7 rounded-full flex items-center justify-center text-cyan-200 font-bold text-[11px] shrink-0 mt-0.5">
-                          J
+                        <div className="relative w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 bg-cyan-500/15 border border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.35)]">
+                          <span className="jarvis-hud-ring absolute inset-0 rounded-full border border-dashed border-cyan-300/60" />
+                          <span className="w-2.5 h-2.5 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.9)]" />
                         </div>
                       )}
                       <div className={`group max-w-[88%] sm:max-w-[76%] break-words rounded-2xl px-3.5 py-2 text-xs sm:text-[13px] leading-snug ${
                         msg.role === 'user'
-                          ? 'liquid-glass-pill rounded-br-sm bg-gradient-to-br from-cyan-500/25 to-sky-600/20 border-cyan-400/40 text-white'
-                          : 'liquid-glass-card rounded-bl-sm text-slate-100'
+                          ? 'liquid-glass-pill rounded-br-sm bg-gradient-to-br from-cyan-500/25 to-sky-600/20 border-cyan-400/55 shadow-[0_0_16px_rgba(34,211,238,0.18)] text-white'
+                          : 'liquid-glass-card rounded-bl-sm border-cyan-400/25 text-slate-100'
                       }`}>
+                        {msg.role === 'assistant' && (
+                          <div className="mb-1.5 flex items-center gap-[2.5px] h-2.5 opacity-80" aria-hidden="true">
+                            {[0.1, 0.3, 0.15, 0.4, 0.2, 0.35, 0.12, 0.28, 0.45, 0.18].map((d, i) => (
+                              <span
+                                key={i}
+                                style={{ animation: `jarvis-wave-bar 1.5s ease-in-out ${d}s infinite` }}
+                                className="w-[2px] h-full rounded-full bg-cyan-300/75"
+                              />
+                            ))}
+                            <span className="ml-auto flex gap-1">
+                              <span className="w-1 h-1 rounded-full bg-cyan-300/60" />
+                              <span className="w-1 h-1 rounded-full bg-indigo-300/60" />
+                            </span>
+                          </div>
+                        )}
                         {msg.run?.hired_agent && (
                           <div className="mb-2 flex flex-wrap items-center gap-1.5">
                             <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-400/30 text-cyan-200">

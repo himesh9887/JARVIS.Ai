@@ -54,6 +54,9 @@ export interface AuraAndroidBridgeInterface {
   setTorch?: (enabled: boolean) => boolean;
   startLiveScreenShare?: () => boolean;
   stopLiveScreenShare?: () => boolean;
+  startBackgroundVoiceService?: (apiBase: string, token: string, userName: string) => boolean;
+  stopBackgroundVoiceService?: () => boolean;
+  isBackgroundVoiceRunning?: () => boolean;
 }
 
 declare global {
@@ -298,4 +301,25 @@ export function openWhatsAppChatSafe(phoneDigits: string, text = '', business = 
     : `https://wa.me/${text ? `?text=${encodeURIComponent(text)}` : ''}`;
   window.open?.(url, '_blank', 'noopener,noreferrer');
   return true;
+}
+
+export function startNativeBackgroundVoice(apiBase: string, token: string, userName: string): boolean {
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  if (bridge?.startBackgroundVoiceService) {
+    return Boolean(bridge.startBackgroundVoiceService(apiBase, token, userName));
+  }
+  return false;
+}
+
+export function stopNativeBackgroundVoice(): boolean {
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  if (bridge?.stopBackgroundVoiceService) {
+    return Boolean(bridge.stopBackgroundVoiceService());
+  }
+  return false;
+}
+
+export function isNativeBackgroundVoiceRunning(): boolean {
+  const bridge = typeof window !== 'undefined' ? window.AuraAndroidBridge : undefined;
+  return Boolean(bridge?.isBackgroundVoiceRunning?.());
 }

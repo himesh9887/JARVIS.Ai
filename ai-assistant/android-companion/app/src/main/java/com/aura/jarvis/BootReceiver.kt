@@ -19,6 +19,17 @@ class BootReceiver : BroadcastReceiver() {
                     context.startService(svc)
                 }
             }
+            val voicePrefs = context.getSharedPreferences(JarvisBackgroundVoiceService.PREFS, Context.MODE_PRIVATE)
+            if (voicePrefs.getBoolean(JarvisBackgroundVoiceService.KEY_ENABLED, false)) {
+                val vsvc = Intent(context, JarvisBackgroundVoiceService::class.java).apply {
+                    action = JarvisBackgroundVoiceService.ACTION_START
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(vsvc)
+                } else {
+                    context.startService(vsvc)
+                }
+            }
         }
     }
 }
