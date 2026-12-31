@@ -997,10 +997,11 @@ export default function JarvisDashboard({
     <div className="relative flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full overflow-hidden bg-[#050811] text-slate-100">
       {/* Continuous Animated Liquid Glass Background Layer (Mobile + Desktop/Laptop) */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
-        <div className="jarvis-grid-bg absolute inset-0 opacity-70" />
-        <div className="jarvis-orb-1 absolute -top-24 -left-20 w-72 h-72 sm:w-96 sm:h-96 rounded-full bg-cyan-500/20 blur-[90px]" />
-        <div className="jarvis-orb-2 absolute top-1/3 -right-24 w-80 h-80 sm:w-[28rem] sm:h-[28rem] rounded-full bg-indigo-500/20 blur-[110px]" />
-        <div className="jarvis-orb-3 absolute -bottom-24 left-1/4 w-72 h-72 sm:w-96 sm:h-96 rounded-full bg-emerald-500/15 blur-[100px]" />
+        <div className="jarvis-grid-bg absolute inset-0 opacity-85" />
+        <div className="jarvis-orb-1 absolute -top-24 -left-20 w-72 h-72 sm:w-[28rem] sm:h-[28rem] rounded-full bg-cyan-400/30 blur-[85px]" />
+        <div className="jarvis-orb-2 absolute top-1/4 -right-24 w-80 h-80 sm:w-[30rem] sm:h-[30rem] rounded-full bg-indigo-500/30 blur-[100px]" />
+        <div className="jarvis-orb-3 absolute -bottom-24 left-1/4 w-72 h-72 sm:w-[28rem] sm:h-[28rem] rounded-full bg-emerald-400/22 blur-[95px]" />
+        <div className="jarvis-orb-1 absolute bottom-1/3 left-1/2 w-56 h-56 sm:w-80 sm:h-80 rounded-full bg-fuchsia-500/15 blur-[95px]" />
       </div>
 
       {/* Unified Liquid Glass Navigation & Telemetry Strip (100% responsive on mobile & desktop) */}
@@ -1195,33 +1196,40 @@ export default function JarvisDashboard({
           {/* Main Column: Fixed Premium Hero at top + Instagram-style scrollable Chat + Fixed Composer at bottom */}
           <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0 h-full min-w-0 w-full overflow-hidden">
             {/* Fixed Liquid Glass Hero Orb & Quick Actions Card */}
-            <div className="relative z-20 shrink-0 px-2.5 sm:px-5 md:px-7 pt-2.5 pb-2 border-b border-white/[0.08] bg-[#06090f]/75 backdrop-blur-xl">
+            <div className="relative z-20 shrink-0 px-2.5 sm:px-5 md:px-7 pt-2.5 pb-2 border-b border-white/[0.12] bg-[#06090f]/45 backdrop-blur-2xl">
               <div className="max-w-4xl w-full min-w-0 mx-auto">
-                <div className="liquid-glass-card relative overflow-hidden rounded-3xl p-3.5 sm:p-5">
-                  <div className="pointer-events-none absolute -top-20 -right-20 w-64 h-64 rounded-full bg-cyan-400/15 blur-3xl" />
-                  <div className="pointer-events-none absolute -bottom-16 -left-16 w-48 h-48 rounded-full bg-indigo-400/15 blur-3xl" />
+                <div className="liquid-glass-card jarvis-sheen relative overflow-hidden rounded-3xl p-3.5 sm:p-5">
+                  <div className="jarvis-orb-1 pointer-events-none absolute -top-16 -right-16 w-64 h-64 rounded-full bg-cyan-400/25 blur-3xl" />
+                  <div className="jarvis-orb-2 pointer-events-none absolute -bottom-16 -left-16 w-56 h-56 rounded-full bg-indigo-400/25 blur-3xl" />
                   <div className="relative flex flex-row items-center gap-3 sm:gap-5">
                     <div className="shrink-0">
                       <JarvisVisualizer phase={phase} audioLevel={audioLevel} onClick={onOrbClick} size="compact" />
                     </div>
-                    <div className="flex-1 text-left space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <h3 className="text-base sm:text-2xl font-bold tracking-tight bg-gradient-to-r from-white via-cyan-100 to-indigo-200 bg-clip-text text-transparent">
+                    <div className="relative flex-1 text-left space-y-1.5 min-w-0">
+                      {/* Animated Liquid Glow Ribbon Behind "Hey, Himesh" */}
+                      <div className="jarvis-text-aura pointer-events-none -inset-x-2 -inset-y-1 absolute rounded-2xl bg-gradient-to-r from-cyan-400/20 via-indigo-400/20 to-emerald-400/20 blur-xl" />
+                      <div className="relative flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <h3 className="jarvis-text-shimmer text-lg sm:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-white via-cyan-200 to-indigo-300 bg-clip-text text-transparent drop-shadow-[0_0_16px_rgba(34,211,238,0.35)]">
                           Hey, {firstName}
                         </h3>
+                        <span className="inline-flex items-end gap-0.5 h-3.5 px-1" aria-hidden="true">
+                          <span className="w-0.5 h-full rounded-full bg-cyan-300/80 animate-[jarvis-eq_1.1s_ease-in-out_infinite]" />
+                          <span className="w-0.5 h-full rounded-full bg-indigo-300/80 animate-[jarvis-eq_0.8s_ease-in-out_0.2s_infinite]" />
+                          <span className="w-0.5 h-full rounded-full bg-emerald-300/80 animate-[jarvis-eq_1.3s_ease-in-out_0.4s_infinite]" />
+                        </span>
                         <span className={`liquid-glass-pill inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full ${
                           status?.desktopAgent?.connected
-                            ? 'text-cyan-200 border-cyan-400/40'
-                            : 'text-slate-300'
+                            ? 'text-cyan-200 border-cyan-400/45'
+                            : 'text-slate-200'
                         }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400 animate-pulse' : 'bg-slate-400'}`} />
+                          <span className={`w-1.5 h-1.5 rounded-full ${status?.desktopAgent?.connected ? 'bg-cyan-400 animate-pulse' : 'bg-slate-300 animate-pulse'}`} />
                           {status?.desktopAgent?.connected ? 'PC Linked' : 'Cloud'}
                         </span>
-                        <span className="liquid-glass-pill inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full text-emerald-300 border-emerald-400/35">
+                        <span className="liquid-glass-pill inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full text-emerald-300 border-emerald-400/40">
                           <Volume2 className="w-2.5 h-2.5" /> {activeVoiceLabel}
                         </span>
                       </div>
-                      <p className="text-[11px] sm:text-[13px] text-slate-300/90 line-clamp-2">
+                      <p className="relative text-[11px] sm:text-[13px] text-slate-200/90 line-clamp-2">
                         Your Liquid Glass AI co-pilot — WhatsApp, Calls, Songs, Screen Watch aur Laptop/Mobile control ek jagah.
                       </p>
                     </div>
@@ -1233,7 +1241,7 @@ export default function JarvisDashboard({
                       <button
                         key={a.label}
                         onClick={() => executeCommand(a.prompt, false)}
-                        className="liquid-glass-pill group flex items-center gap-2 rounded-2xl hover:bg-white/[0.12] hover:border-cyan-400/45 px-2.5 py-2 text-left transition"
+                        className="liquid-glass-pill group flex items-center gap-2 rounded-2xl hover:-translate-y-0.5 hover:bg-white/[0.16] hover:border-cyan-300/50 px-2.5 py-2 text-left transition-all duration-200"
                       >
                         <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl border flex items-center justify-center shrink-0 ${a.color}`}>
                           <a.Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
