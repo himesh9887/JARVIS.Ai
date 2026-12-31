@@ -510,17 +510,22 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
       const isUrgent = isUrgentWhatsAppMessage(text);
       const isNote = isImportantWhatsAppNote(text);
 
-      // Save important/reminder WhatsApp messages directly into long-term memory + Pinecone so JARVIS remembers & reports them when user returns!
-      if (isUrgent || isNote) {
-        try {
-          const memId = newId('mem');
-          const memContent = `WhatsApp Note from ${senderName} (${displayPhone}): ${text}`;
+      // Save EVERY incoming WhatsApp message into THIS user's own long-term memory + Pinecone (strictly isolated by userId)
+      try {
+        const memId = newId('mem');
+        const memPrefix = isUrgent || isNote ? 'WhatsApp Note from' : 'WhatsApp Message from';
+        const memCategory = isUrgent || isNote ? 'important_event' : 'people';
+        const memContent = `${memPrefix} ${senderName} (${displayPhone}): ${text.slice(0, 220)}`;
+        const dupMem = db
+          .prepare('SELECT id FROM user_memory WHERE user_id = ? AND content = ? LIMIT 1')
+          .get(userId, memContent);
+        if (!dupMem) {
           db.prepare('INSERT INTO user_memory (id, user_id, content, category) VALUES (?, ?, ?, ?)').run(
-            memId, userId, memContent, 'important_event'
+            memId, userId, memContent, memCategory
           );
-          void upsertMemoryToPinecone(userId, memId, memContent, 'important_event', new Date().toISOString());
-        } catch { /* ignore duplicate/db */ }
-      }
+          void upsertMemoryToPinecone(userId, memId, memContent, memCategory, new Date().toISOString());
+        }
+      } catch { /* ignore duplicate/db */ }
 
       if (isUrgent || isNote) {
         const alertId = newId('urg');
@@ -553,8 +558,10 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
         }
       }
 
-      const suggestedReply = isUrgentWhatsAppMessage(text)
-        ? `Maine aapka urgent message turant Himesh tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
+      const ownerRow = db.prepare('SELECT name FROM users WHERE id = ?').get(userId) as { name?: string } | undefined;
+      const ownerFirstName = String(ownerRow?.name || 'Boss').trim().split(/\s+/)[0] || 'Boss';
+      const suggestedReply = isUrgent
+        ? `Maine aapka urgent message turant ${ownerFirstName} tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
         : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext);
       const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
       const autoReply = Boolean(settings?.whatsapp_auto_reply);

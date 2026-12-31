@@ -735,9 +735,10 @@ export interface OrchestrateOptions {
 
 function isWhatsAppBriefingQuery(prompt: string): boolean {
   const lower = prompt.toLowerCase();
+  if (/\b(bhej|send|message\s+kar|msg\s+kar)\b/i.test(lower)) return false;
   return (
-    /\b(kya\s*kya\s*kaam\s*hua|kis\s*kis\s*ke\s*message|kiske\s*message|koi\s*message\s*aaya|kisi\s*ne\s*kuch\s*bola|kisi\s*ka\s*message|whatsapp\s*(?:summary|update|briefing|report)|aaj\s*ke\s*message|pending\s*messages?|kya\s*update\s*hai|briefing\s*do)\b/i.test(lower) ||
-    /(किस-किस\s*के\s*मैसेज|क्या-क्या\s*काम\s*हुआ|कोई\s*मैसेज\s*आया|किसी\s*ने\s*कुछ\s*बोला|व्हाट्सएप\s*अपडेट)/.test(prompt)
+    /\b(kya\s*kya\s*kaam\s*hua|kis\s*kis\s*(?:ke|ka|ne)\s*(?:message|msg)|kiske\s*(?:message|msg)|kiska\s*(?:message|msg)|koi\s*(?:message|msg)\s*aaya|kisi\s*ne\s*(?:kuch\s*bola|message\s*kiya)|kisi\s*ka\s*(?:message|msg)|whatsapp\s*(?:summary|update|briefing|report|history|messages?|par\s*kya)|(?:aaj|abhi)\s*ke\s*(?:message|messages)|pending\s*messages?|kya\s*update\s*hai|briefing\s*do)\b/i.test(lower) ||
+    /(किस-किस\s*(?:के|का|ने)\s*मैसेज|क्या-क्या\s*काम\s*हुआ|कोई\s*मैसेज\s*आया|किसी\s*ने\s*कुछ\s*बोला|व्हाट्सएप\s*(?:अपडेट|मैसेज|हिस्ट्री))/.test(prompt)
   );
 }
 
@@ -1347,8 +1348,21 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       const mems = recallRelevantMemories(userId, opts.prompt, 30);
       if (mems.length) {
         systemPrompt +=
-          `Persistent User Memory (ALWAYS remember & use these facts accurately. When the user mentions any related topic, person, event, or payment, proactively tell them what was saved and when, e.g. "Haan, is date ko yeh baat hui thi..."):\n` +
+          `Persistent User Memory for THIS user only (NEVER invent or mix another user's data. When the user mentions any related topic, person, event, WhatsApp message, or payment, proactively tell them what was saved and when):\n` +
           `${mems.map((m) => `- [${m.category} | ${String(m.created_at || '').slice(0, 10)}] ${m.content}`).join('\n')}\n`;
+      }
+      const recentWa = db.prepare(`
+        SELECT sender_name, sender_phone, incoming_text, final_reply, status, created_at
+        FROM jarvis_whatsapp_inbox
+        WHERE user_id = ?
+        ORDER BY created_at DESC
+        LIMIT 8
+      `).all(userId) as Array<{ sender_name: string; sender_phone: string; incoming_text: string; final_reply: string | null; status: string; created_at: string }>;
+      if (recentWa.length > 0) {
+        systemPrompt +=
+          `Recent Incoming WhatsApp Messages for THIS user only (strictly private to userId=${userId}):\n` +
+          recentWa.map((w) => `- [${String(w.created_at || '').slice(0, 16)}] ${w.sender_name}${w.sender_phone ? ` (+${w.sender_phone})` : ''}: "${w.incoming_text}"${w.final_reply ? ` -> Replied: "${w.final_reply}"` : ''}`).join('\n') +
+          '\n';
       }
     }
     if (newlySavedMemories.length) {
