@@ -736,7 +736,7 @@ export interface OrchestrateOptions {
 
 function isReturnGreeting(prompt: string): boolean {
   const clean = prompt.trim().toLowerCase().replace(/[!.,?]+$/g, '');
-  return /^(hi|hello|hey|hii|hiii|namaste|haan|han|haa|haan\s*bhai|main\s*aa\s*gaya|aa\s*gaya|i\s*am\s*back|online\s*hoon|free\s*ho\s*gaya|batao|bata|kya\s*hua)$/i.test(clean);
+  return /^(hi|hello|hey|hii|hiii|namaste|haan|han|haa|haan\s*bhai|main\s*aa\s*gaya|aa\s*gaya|main\s*uth\s*(?:chuka\s*hun|gaya)|uth\s*gaya|i\s*am\s*back|online\s*hoon|free\s*ho\s*gaya|batao|bata|kya\s*hua)$/i.test(clean);
 }
 
 function parseWatchWhatsAppCommand(prompt: string): { note: string } | null {
@@ -764,10 +764,14 @@ function parseFollowUpToLastBriefed(prompt: string): string | null {
 
 function isWhatsAppBriefingQuery(prompt: string): boolean {
   const lower = prompt.toLowerCase();
-  if (/\b(bhej|send|message\s+kar|msg\s+kar)\b/i.test(lower)) return false;
+  if (/\b(bhej|bhejo|send|likh\s*de|kar\s*de)\b/i.test(lower) && !/\b(aaye|aaya|aayi|kaun|kon|kis|kya\s*bol|bata)\b/i.test(lower)) return false;
+  const mentionsWaOrMsg = /\b(whatsapp|whatsaap|watsapp|message|messages|msg|msgs)\b/i.test(lower) || /(व्हाट्सएप|मैसेज)/.test(prompt);
+  const asksWhoOrWhat =
+    /\b(kis[\s-]*kis|kiske|kiska|kaun|kon|kya[\s-]*kya|kya\s*bol|kya\s*bola|aaye|aaya|aayi|bata|batao|dikha|dikhao|summary|update|briefing|report|history|kaam\s*hua|koi\s*kuch)\b/i.test(lower) ||
+    /(किस[\s-]*किस|कौन|क्या-क्या|क्या\s*बोला|आया|आए|बता|बताओ|दिखा|अपडेट|हिस्ट्री)/.test(prompt);
   return (
-    /\b(kya\s*kya\s*kaam\s*hua|kis\s*kis\s*(?:ke|ka|ne)\s*(?:message|msg)|kiske\s*(?:message|msg)|kiska\s*(?:message|msg)|koi\s*(?:message|msg)\s*aaya|kisi\s*ne\s*(?:kuch\s*bola|message\s*kiya)|kisi\s*ka\s*(?:message|msg)|whatsapp\s*(?:summary|update|briefing|report|history|messages?|par\s*kya)|(?:aaj|abhi)\s*ke\s*(?:message|messages)|pending\s*messages?|kya\s*update\s*hai|briefing\s*do)\b/i.test(lower) ||
-    /(किस-किस\s*(?:के|का|ने)\s*मैसेज|क्या-क्या\s*काम\s*हुआ|कोई\s*मैसेज\s*आया|किसी\s*ने\s*कुछ\s*बोला|व्हाट्सएप\s*(?:अपडेट|मैसेज|हिस्ट्री))/.test(prompt)
+    (mentionsWaOrMsg && asksWhoOrWhat) ||
+    /\b(kya\s*kya\s*kaam\s*hua|briefing\s*do|kya\s*update\s*hai)\b/i.test(lower)
   );
 }
 
@@ -1434,7 +1438,7 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     systemPrompt += `Hired role: ${hired.name} (${hired.role}) — Reason: ${decision.reason}.\n`;
     systemPrompt += `Style: ${style === 'concise' ? 'Short & natural (2-4 crisp sentences).' : style === 'detailed' ? 'Detailed and thorough.' : 'Balanced, clear, and human-friendly.'}\n`;
     systemPrompt += `Language: ${langRule}\n`;
-    systemPrompt += `Honesty rule: NEVER claim you shut down/restarted/slept the laptop, locked the screen, changed volume/brightness, opened an app, or sent a message unless a verified tool result explicitly confirms it. The JARVIS backend executes approved system actions separately.\n`;
+    systemPrompt += `Honesty rule: NEVER claim you shut down/restarted/slept the laptop, locked the screen, changed volume/brightness, opened an app, or sent a message unless a verified tool result explicitly confirms it. NEVER invent, guess, or fabricate fake WhatsApp messages, fake senders (like Rahul or Priya), or fake chat updates — ONLY report real WhatsApp messages explicitly listed in your Verified Live Context / Recent Incoming WhatsApp Messages below; if none are listed, say honestly that no WhatsApp messages were received.\n`;
     if (profile?.bio) systemPrompt += `User bio: ${profile.bio}\n`;
     if (profile?.custom_instructions) systemPrompt += `User instructions: ${profile.custom_instructions}\n`;
     if (profile?.memory_consent !== 0) {
