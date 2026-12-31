@@ -300,10 +300,12 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
     auth: state,
     logger: silentLogger,
     printQRInTerminal: false,
-    browser: ['AURA JARVIS', 'Chrome', '126.0.0'],
+    browser: ['JARVIS AI', 'Chrome', '126.0.0'],
     markOnlineOnConnect: false,
-    syncFullHistory: true,
-    keepAliveIntervalMs: 25000,
+    syncFullHistory: false,
+    keepAliveIntervalMs: 20000,
+    connectTimeoutMs: 60000,
+    defaultQueryTimeoutMs: 60000,
     retryRequestDelayMs: 2000,
   });
   session.sock = sock;
@@ -417,7 +419,8 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
       if (loggedOut) {
         // Keep saved contacts & inbox history intact; only mark disconnected without wiping creds unless explicit user logout
         session.status = 'disconnected';
-        session.lastError = 'WhatsApp session needs reconnect (click Connect to resume without losing contacts/history).';
+        session.reconnecting = false;
+        session.lastError = 'WhatsApp phone se unlink hua hai — Connect / Link dubara click karein (contacts & history safe hain).';
       } else {
         // Keep status as 'connecting' and auto-reconnect persistently whenever creds.json exists
         const hasCreds = fs.existsSync(path.join(authDir, 'creds.json'));
@@ -425,6 +428,12 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
         session.lastError = (lastDisconnect?.error as any)?.message || 'Reconnecting WhatsApp...';
         if (hasCreds && !session.reconnecting) {
           session.reconnecting = true;
+          const initialDelay =
+            code === DisconnectReason.restartRequired ||
+            code === DisconnectReason.connectionClosed ||
+            code === DisconnectReason.timedOut
+              ? 600
+              : 2500;
           const retry = (delayMs: number) => {
             setTimeout(async () => {
               session.reconnecting = false;
@@ -442,7 +451,7 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
               }
             }, delayMs);
           };
-          retry(3000);
+          retry(initialDelay);
         }
       }
     }
