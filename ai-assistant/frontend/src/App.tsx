@@ -177,28 +177,39 @@ export default function App() {
   useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark'); }, [theme]);
 
   useEffect(() => {
-    const checkAuth = async () => {
-      try {
-        const r = await api.me();
-        setUser(r.user);
-        setProfile(r.profile || {});
-        if (r.profile?.theme) setTheme(r.profile.theme);
-        if (r.profile?.default_personality) setSelectedPersonality(r.profile.default_personality);
-      } catch (err: any) {
-        // Retry once after 2.5s if server was waking up from cold start (not explicit 401)
-        if (!/401|Authentication required/i.test(err?.message || '')) {
-          await new Promise((res) => setTimeout(res, 2500));
-          try {
-            const r2 = await api.me();
-            setUser(r2.user);
-            setProfile(r2.profile || {});
-            if (r2.profile?.theme) setTheme(r2.profile.theme);
-            if (r2.profile?.default_personality) setSelectedPersonality(r2.profile.default_personality);
-          } catch { /* stay signed out only if still failing */ }
-        }
-      } finally {
-        setAuthReady(true);
+    // Restore cached user immediately so page never flashes logged out during Render wake-up
+    try {
+      const cached = localStorage.getItem('aura_cached_user');
+      const tok = localStorage.getItem('aura_session_token');
+      if (cached && tok) {
+        setUser(JSON.parse(cached));
       }
+    } catch { /* ignore */ }
+
+    const checkAuth = async () => {
+      const delays = [0, 2000, 4000, 8000, 12000];
+      for (let i = 0; i < delays.length; i++) {
+        if (delays[i] > 0) await new Promise((res) => setTimeout(res, delays[i]));
+        try {
+          const r = await api.me();
+          setUser(r.user);
+          try { localStorage.setItem('aura_cached_user', JSON.stringify(r.user)); } catch {}
+          setProfile(r.profile || {});
+          if (r.profile?.theme) setTheme(r.profile.theme);
+          if (r.profile?.default_personality) setSelectedPersonality(r.profile.default_personality);
+          setAuthReady(true);
+          return;
+        } catch (err: any) {
+          const isExplicit401 = /401|Authentication required|Invalid or expired session/i.test(err?.message || '');
+          if (isExplicit401) {
+            setUser(null);
+            try { localStorage.removeItem('aura_cached_user'); } catch {}
+            setAuthReady(true);
+            return;
+          }
+        }
+      }
+      setAuthReady(true);
     };
     void checkAuth();
   }, []);
@@ -622,10 +633,11 @@ export default function App() {
   }
   if (!user) return (
     <AuthView
-      onAuth={(u, isSA) => {
-        setUser(u);
-        setSuperAdminPortal(Boolean(isSA));
-      }}
+        onAuth={(u, isSA) => {
+          setUser(u);
+          try { localStorage.setItem('aura_cached_user', JSON.stringify(u)); } catch {}
+          setSuperAdminPortal(Boolean(isSA));
+        }}
     />
   );
 

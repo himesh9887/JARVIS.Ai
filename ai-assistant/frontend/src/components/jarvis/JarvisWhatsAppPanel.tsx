@@ -6,6 +6,7 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
   const [wa, setWa] = useState<{
     status: 'disconnected' | 'connecting' | 'qr' | 'connected';
     qrDataUrl: string | null;
+    pairingCode?: string | null;
     phone: string | null;
     pushName: string | null;
     lastError: string | null;
@@ -20,6 +21,9 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
   const [busyId, setBusyId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [errMsg, setErrMsg] = useState('');
+  const [pairPhone, setPairPhone] = useState('');
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairCode, setPairCode] = useState('');
   const [availBusy, setAvailBusy] = useState(false);
   const [availNote, setAvailNote] = useState('');
   const [availSaving, setAvailSaving] = useState(false);
@@ -173,18 +177,67 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
           </div>
         </div>
 
-        {/* QR Code Display */}
-        {wa?.qrDataUrl && wa.status !== 'connected' && (
-          <div className="rounded-2xl border border-cyan-500/30 bg-[#080c14] p-4 flex flex-col sm:flex-row items-center gap-5">
-            <img src={wa.qrDataUrl} alt="WhatsApp Link QR Code" className="w-48 h-48 rounded-xl bg-white p-2 shrink-0" />
-            <div className="space-y-2 text-xs text-slate-300">
-              <div className="font-semibold text-cyan-300">Phone se link karne ke steps:</div>
-              <ol className="list-decimal list-inside space-y-1 text-slate-400">
-                <li>Apne phone me <strong>WhatsApp</strong> open karein</li>
-                <li>Menu (⋮) → <strong>Linked Devices</strong> → <strong>Link a Device</strong> par tap karein</li>
-                <li>Ye QR code scan karein (connection 5 seconds me live ho jayega)</li>
-              </ol>
+        {/* QR Code OR Mobile Pairing Code (for connecting directly on mobile without a 2nd screen!) */}
+        {wa?.status !== 'connected' && (
+          <div className="space-y-3">
+            {/* Mobile Phone Number Pairing Code */}
+            <div className="rounded-2xl border border-emerald-500/30 bg-[#080c14]/90 p-3.5 sm:p-4 space-y-2.5 text-xs">
+              <div className="font-semibold text-emerald-300">
+                Mobile se Link Karein (Bina QR Scan Kiye — 8-Digit Code)
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={pairPhone}
+                  onChange={(e) => setPairPhone(e.target.value)}
+                  placeholder="Apna WhatsApp number daalein (e.g. 9876543210)"
+                  className="flex-1 min-w-0 rounded-xl bg-[#0f1624] border border-white/10 px-3 py-2 text-xs text-white outline-none focus:border-emerald-400"
+                />
+                <button
+                  disabled={pairBusy}
+                  onClick={async () => {
+                    setPairBusy(true);
+                    setErrMsg('');
+                    try {
+                      const r = await api.jarvisWhatsappPairingCode(pairPhone);
+                      setPairCode(r.pairingCode || '');
+                      await refresh();
+                    } catch (e: any) {
+                      setErrMsg(e?.message || 'Pairing code generate nahi ho paaya.');
+                    } finally {
+                      setPairBusy(false);
+                    }
+                  }}
+                  className="rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-semibold px-4 py-2 text-xs shrink-0 disabled:opacity-50"
+                >
+                  {pairBusy ? 'Generating...' : 'Get 8-Digit Code'}
+                </button>
+              </div>
+              {(pairCode || wa?.pairingCode) && (
+                <div className="rounded-xl border border-emerald-400/50 bg-emerald-500/10 p-3 space-y-1.5">
+                  <div className="text-[11px] text-emerald-200">WhatsApp me ye code daalein:</div>
+                  <div className="text-2xl font-mono font-bold tracking-widest text-white select-all">
+                    {pairCode || wa?.pairingCode}
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    WhatsApp → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → <strong>Link with phone number instead</strong> → upar wala code enter karein.
+                  </div>
+                </div>
+              )}
             </div>
+
+            {wa?.qrDataUrl && (
+              <div className="rounded-2xl border border-cyan-500/30 bg-[#080c14] p-4 flex flex-col sm:flex-row items-center gap-5">
+                <img src={wa.qrDataUrl} alt="WhatsApp Link QR Code" className="w-48 h-48 rounded-xl bg-white p-2 shrink-0" />
+                <div className="space-y-2 text-xs text-slate-300">
+                  <div className="font-semibold text-cyan-300">Laptop / Dusre Phone se QR Scan Steps:</div>
+                  <ol className="list-decimal list-inside space-y-1 text-slate-400">
+                    <li>Apne phone me <strong>WhatsApp</strong> open karein</li>
+                    <li>Menu (⋮) → <strong>Linked Devices</strong> → <strong>Link a Device</strong> par tap karein</li>
+                    <li>Ye QR code scan karein (connection 5 seconds me live ho jayega)</li>
+                  </ol>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

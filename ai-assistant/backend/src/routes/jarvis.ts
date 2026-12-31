@@ -44,6 +44,7 @@ import {
   listUrgentAlerts,
   listWhatsAppInbox,
   removeProtectedChat,
+  requestWhatsAppPairingCode,
   setUserLiveAvailability,
   setWhatsAppAutoReply,
   skipWhatsAppReply,
@@ -708,6 +709,16 @@ jarvisRouter.post('/whatsapp/connect', async (req, res) => {
     res.json({ ...r, ...getWhatsAppStatus(req.user!.id) });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'Could not start WhatsApp session.' });
+  }
+});
+
+jarvisRouter.post('/whatsapp/pairing-code', async (req, res) => {
+  try {
+    const phone = String(req.body?.phone || '').trim();
+    const r = await requestWhatsAppPairingCode(req.user!.id, phone);
+    res.json({ ...r, ...getWhatsAppStatus(req.user!.id) });
+  } catch (e: any) {
+    res.status(400).json({ error: e?.message || 'Could not generate pairing code.' });
   }
 });
 

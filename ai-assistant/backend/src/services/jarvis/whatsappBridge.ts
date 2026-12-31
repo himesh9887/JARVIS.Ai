@@ -31,6 +31,7 @@ interface UserWaSession {
   sock: WASocket | null;
   status: ConnState;
   qrDataUrl: string | null;
+  pairingCode: string | null;
   phone: string | null;
   pushName: string | null;
   lastError: string | null;
@@ -75,7 +76,7 @@ function getOrCreateSession(userId: string): UserWaSession {
       }
     } catch { /* ignore before table init */ }
     s = {
-      sock: null, status: 'disconnected', qrDataUrl: null, phone: null, pushName: null, lastError: null,
+      sock: null, status: 'disconnected', qrDataUrl: null, pairingCode: null, phone: null, pushName: null, lastError: null,
       contacts: new Map(), archivedJids, lockedJids,
     };
     sessions.set(userId, s);
@@ -273,6 +274,7 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
   session.status = 'connecting';
   session.lastError = null;
   session.qrDataUrl = null;
+  session.pairingCode = null;
 
   const authDir = ensureAuthDir(userId);
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
@@ -591,12 +593,51 @@ export function getWhatsAppStatus(userId: string) {
   return {
     status: s.status,
     qrDataUrl: s.qrDataUrl,
+    pairingCode: s.pairingCode,
     phone: s.phone,
     pushName: s.pushName,
     lastError: s.lastError,
     autoReply: Boolean(settings?.whatsapp_auto_reply),
     pendingCount,
   };
+}
+
+/**
+ * Generates an 8-character WhatsApp Pairing Code for linking directly from a mobile phone
+ * without needing a second screen to scan a QR code.
+ */
+export async function requestWhatsAppPairingCode(userId: string, rawPhone: string): Promise<{ status: ConnState; pairingCode: string }> {
+  const digits = String(rawPhone || '').replace(/[^\d]/g, '');
+  const trimmed = digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits;
+  const cleanPhone = trimmed.length === 10 ? `91${trimmed}` : trimmed;
+  if (cleanPhone.length < 11 || cleanPhone.length > 15) {
+    throw new Error('Valid 10-digit Indian or E.164 WhatsApp number daalein (e.g. 9876543210).');
+  }
+
+  const session = getOrCreateSession(userId);
+  if (session.status === 'connected') {
+    throw new Error('WhatsApp pehle se connected hai!');
+  }
+
+  // If no active socket yet, start a fresh connection (clear stale unregistered creds if needed)
+  if (!session.sock || session.status === 'disconnected') {
+    await connectWhatsApp(userId);
+  }
+
+  // Wait up to 4s for Baileys socket to initialize before requesting pairing code
+  for (let i = 0; i < 8; i++) {
+    if (session.sock && typeof (session.sock as any).requestPairingCode === 'function') break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  await new Promise((r) => setTimeout(r, 1200));
+
+  if (!session.sock) {
+    throw new Error('WhatsApp socket ready nahi ho paaya, ek baar phir try karein.');
+  }
+  const rawCode = await (session.sock as any).requestPairingCode(cleanPhone);
+  const formatted = String(rawCode || '').replace(/(.{4})(.{4})/, '$1-$2');
+  session.pairingCode = formatted;
+  return { status: session.status, pairingCode: formatted };
 }
 
 export function listWhatsAppInbox(userId: string) {
