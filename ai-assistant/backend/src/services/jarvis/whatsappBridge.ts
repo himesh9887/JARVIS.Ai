@@ -51,6 +51,7 @@ interface UserWaSession {
 }
 
 const sessions = new Map<string, UserWaSession>();
+const connectingLocks = new Map<string, Promise<{ status: ConnState; qrDataUrl: string | null }>>();
 
 const silentLogger: any = {
   level: 'silent',
@@ -275,42 +276,50 @@ export function parseLiveAvailabilityCommand(prompt: string): { action: 'set' | 
 }
 
 export async function connectWhatsApp(userId: string): Promise<{ status: ConnState; qrDataUrl: string | null }> {
+  const existingLock = connectingLocks.get(userId);
+  if (existingLock) return existingLock;
+
   const session = getOrCreateSession(userId);
   if (session.sock && (session.status === 'connected' || session.status === 'qr' || session.status === 'connecting')) {
     return { status: session.status, qrDataUrl: session.qrDataUrl };
   }
 
-  session.status = 'connecting';
-  session.lastError = null;
-  session.qrDataUrl = null;
-  session.pairingCode = null;
+  const runConnect = async (): Promise<{ status: ConnState; qrDataUrl: string | null }> => {
+    if (session.sock) {
+      try { session.sock.end(undefined); } catch { /* ignore */ }
+      session.sock = null;
+    }
+    session.status = 'connecting';
+    session.lastError = null;
+    session.qrDataUrl = null;
+    session.pairingCode = null;
 
-  const authDir = ensureAuthDir(userId);
-  const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  let version: [number, number, number] = [2, 3000, 1015901307];
-  try {
-    const v = await fetchLatestBaileysVersion();
-    if (v?.version) version = v.version;
-  } catch {
-    // use fallback version
-  }
+    const authDir = ensureAuthDir(userId);
+    const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    let version: [number, number, number] = [2, 3000, 1015901307];
+    try {
+      const v = await fetchLatestBaileysVersion();
+      if (v?.version) version = v.version;
+    } catch {
+      // use fallback version
+    }
 
-  const sock = makeWASocket({
-    version,
-    auth: state,
-    logger: silentLogger,
-    printQRInTerminal: false,
-    browser: ['JARVIS AI', 'Chrome', '126.0.0'],
-    markOnlineOnConnect: false,
-    syncFullHistory: false,
-    keepAliveIntervalMs: 20000,
-    connectTimeoutMs: 60000,
-    defaultQueryTimeoutMs: 60000,
-    retryRequestDelayMs: 2000,
-  });
-  session.sock = sock;
+    const sock = makeWASocket({
+      version,
+      auth: state,
+      logger: silentLogger,
+      printQRInTerminal: false,
+      browser: ['JARVIS AI', 'Chrome', '126.0.0'],
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      keepAliveIntervalMs: 20000,
+      connectTimeoutMs: 60000,
+      defaultQueryTimeoutMs: 60000,
+      retryRequestDelayMs: 2000,
+    });
+    session.sock = sock;
 
-  sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', saveCreds);
 
   const saveContacts = (list: any[]) => {
     const db = getDb();
@@ -606,6 +615,15 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
   });
 
   return { status: session.status, qrDataUrl: session.qrDataUrl };
+  };
+
+  const p = runConnect().finally(() => {
+    if (connectingLocks.get(userId) === p) {
+      connectingLocks.delete(userId);
+    }
+  });
+  connectingLocks.set(userId, p);
+  return p;
 }
 
 export async function disconnectWhatsApp(userId: string, logout = false): Promise<void> {
