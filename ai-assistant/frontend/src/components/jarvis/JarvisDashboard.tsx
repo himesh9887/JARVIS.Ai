@@ -315,9 +315,33 @@ export default function JarvisDashboard({
       void checkUrgentAlerts();
       void checkDueReminders();
     }, 5000);
+    // Report mobile GPS silently when geolocation permission is already granted (for Lost-Phone Finder)
+    const reportMobileGps = async () => {
+      try {
+        if (!/Android|iPhone|iPad/i.test(navigator.userAgent) || !('geolocation' in navigator)) return;
+        if ('permissions' in navigator) {
+          const perm = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+          if (perm.state !== 'granted') return;
+        } else {
+          return;
+        }
+        navigator.geolocation.getCurrentPosition((pos) => {
+          void api.jarvisReportDeviceLocation({
+            deviceId: `web_${navigator.platform || 'mobile'}`,
+            deviceName: /Android/i.test(navigator.userAgent) ? 'Android Mobile' : 'iPhone/Mobile',
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          }).catch(() => {});
+        }, () => {}, { enableHighAccuracy: true, timeout: 6000 });
+      } catch { /* ignore */ }
+    };
+    void reportMobileGps();
+    const gpsTimer = setInterval(() => { void reportMobileGps(); }, 60000);
     return () => {
       clearInterval(timer);
       clearInterval(urgentTimer);
+      clearInterval(gpsTimer);
       stopAllLocal();
     };
   }, []);

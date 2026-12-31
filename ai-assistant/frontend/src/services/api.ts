@@ -301,6 +301,8 @@ export const api = {
     json<{ ok: boolean; device: any }>('/api/jarvis/devices/register', opts('POST', { deviceName, platform, capabilities })),
   jarvisDeviceHandoff: (targetPlatform: 'desktop' | 'mobile', prompt: string) =>
     json<{ ok: boolean; task: any }>('/api/jarvis/devices/handoff', opts('POST', { targetPlatform, prompt })),
+  jarvisReportDeviceLocation: (payload: { deviceId: string; deviceName: string; lat: number; lng: number; accuracy?: number; batteryPct?: number; charging?: boolean }) =>
+    json<{ ok: boolean; lostMode: boolean }>('/api/jarvis/devices/location', opts('POST', payload)),
 };
 
 export interface AudioStreamResult {
