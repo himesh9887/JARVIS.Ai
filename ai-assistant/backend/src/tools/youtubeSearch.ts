@@ -18,13 +18,9 @@ async function isEmbeddable(videoId: string): Promise<boolean> {
   }
 }
 
-/**
- * Finds the real top embeddable YouTube video matching a song/show/topic query (no API key needed).
- * Checks top candidates in parallel so the mini player won't hit "embedding disabled" errors.
- */
-export async function searchTopYouTubeVideo(query: string): Promise<YouTubeVideoResult | null> {
+export async function searchYouTubePlaylist(query: string, limit = 10): Promise<YouTubeVideoResult[]> {
   const clean = query.trim();
-  if (!clean) return null;
+  if (!clean) return [];
 
   try {
     const resp = await fetch(
@@ -37,10 +33,11 @@ export async function searchTopYouTubeVideo(query: string): Promise<YouTubeVideo
         signal: AbortSignal.timeout(7000),
       }
     );
-    if (!resp.ok) return null;
+    if (!resp.ok) return [];
     const html = await resp.text();
 
     const candidates: YouTubeVideoResult[] = [];
+    const seenIds = new Set<string>();
     const dataMatch = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
     if (dataMatch) {
       try {
@@ -50,7 +47,8 @@ export async function searchTopYouTubeVideo(query: string): Promise<YouTubeVideo
           const items = sec?.itemSectionRenderer?.contents || [];
           for (const it of items) {
             const vr = it?.videoRenderer;
-            if (vr?.videoId && /^[a-zA-Z0-9_-]{11}$/.test(vr.videoId)) {
+            if (vr?.videoId && /^[a-zA-Z0-9_-]{11}$/.test(vr.videoId) && !seenIds.has(vr.videoId)) {
+              seenIds.add(vr.videoId);
               const title = (vr?.title?.runs || []).map((r: any) => r.text).join('') || clean;
               const channel = (vr?.ownerText?.runs || []).map((r: any) => r.text).join('') || 'YouTube';
               candidates.push({
@@ -60,10 +58,10 @@ export async function searchTopYouTubeVideo(query: string): Promise<YouTubeVideo
                 url: `https://www.youtube.com/watch?v=${vr.videoId}&autoplay=1`,
                 embedUrl: `https://www.youtube.com/embed/${vr.videoId}?autoplay=1&rel=0&enablejsapi=1`,
               });
-              if (candidates.length >= 6) break;
+              if (candidates.length >= limit + 4) break;
             }
           }
-          if (candidates.length >= 6) break;
+          if (candidates.length >= limit + 4) break;
         }
       } catch {
         // fall through to regex fallback
@@ -72,24 +70,32 @@ export async function searchTopYouTubeVideo(query: string): Promise<YouTubeVideo
 
     if (candidates.length > 0) {
       const checks = await Promise.all(candidates.map((c) => isEmbeddable(c.videoId)));
-      const embeddableIdx = checks.findIndex(Boolean);
-      return embeddableIdx >= 0 ? candidates[embeddableIdx] : candidates[0];
+      const embeddable = candidates.filter((_, idx) => checks[idx]).slice(0, limit);
+      return embeddable.length > 0 ? embeddable : candidates.slice(0, limit);
     }
 
-    // Fallback regex extraction
     const vidMatch = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
     if (vidMatch) {
       const videoId = vidMatch[1];
-      return {
+      return [{
         videoId,
         title: clean,
         channel: 'YouTube',
         url: `https://www.youtube.com/watch?v=${videoId}&autoplay=1`,
         embedUrl: `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&enablejsapi=1`,
-      };
+      }];
     }
-    return null;
+    return [];
   } catch {
-    return null;
+    return [];
   }
+}
+
+/**
+ * Finds the real top embeddable YouTube video matching a song/show/topic query (no API key needed).
+ * Checks top candidates in parallel so the mini player won't hit "embedding disabled" errors.
+ */
+export async function searchTopYouTubeVideo(query: string): Promise<YouTubeVideoResult | null> {
+  const list = await searchYouTubePlaylist(query, 6);
+  return list[0] || null;
 }

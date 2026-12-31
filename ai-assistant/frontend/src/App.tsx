@@ -75,7 +75,23 @@ export default function App() {
   const wakeRecRef = useRef<any>(null);
 
   // Global persistent Background YouTube Player (keeps playing across ALL tabs & sidebar pages!)
-  const [bgMedia, setBgMedia] = useState<{ videoId: string; title: string; channel: string; url: string; embedUrl: string; showVideo?: boolean } | null>(null);
+  const [bgMedia, setBgMedia] = useState<{ videoId: string; title: string; channel: string; url: string; embedUrl: string; showVideo?: boolean; playlist?: Array<{ videoId: string; title: string; channel: string; url: string; embedUrl: string }> } | null>(null);
+  const [bgPlaylist, setBgPlaylist] = useState<Array<{ videoId: string; title: string; channel: string; url: string; embedUrl: string }>>([]);
+  const [bgIndex, setBgIndex] = useState(0);
+  const [showPlaylist, setShowPlaylist] = useState(false);
+
+  function playTrackAtIndex(idx: number, listOverride?: Array<{ videoId: string; title: string; channel: string; url: string; embedUrl: string }>, keepShowVideo?: boolean) {
+    const list = listOverride || bgPlaylist;
+    if (!list.length) return;
+    const safeIdx = ((idx % list.length) + list.length) % list.length;
+    const track = list[safeIdx];
+    const showVid = keepShowVideo !== undefined ? keepShowVideo : showBgVideo;
+    setBgIndex(safeIdx);
+    setBgMedia({ ...track, showVideo: showVid, playlist: list });
+    if (!showVid) {
+      try { (window as any).AuraAndroidBridge?.playBackgroundMedia?.(track.embedUrl, track.title, track.channel); } catch {}
+    }
+  }
   const [showBgVideo, setShowBgVideo] = useState(false);
 
   // Global persistent Screen Share & Auto-Watch (NEVER stops when switching tabs or sidebar pages!)
@@ -912,6 +928,9 @@ export default function App() {
             }}
             onNavigate={setView}
             onPlayMedia={(m) => {
+              const list = m.playlist && m.playlist.length > 0 ? m.playlist : [m];
+              setBgPlaylist(list);
+              setBgIndex(0);
               setBgMedia(m);
               setShowBgVideo(Boolean(m.showVideo));
               if (!m.showVideo) {
@@ -920,8 +939,17 @@ export default function App() {
             }}
             onStopMedia={() => {
               setBgMedia(null);
+              setBgPlaylist([]);
+              setBgIndex(0);
+              setShowPlaylist(false);
               setShowBgVideo(false);
               try { (window as any).AuraAndroidBridge?.stopBackgroundMedia?.(); } catch {}
+            }}
+            onMediaControl={(ctrl) => {
+              if (ctrl.type === 'next') playTrackAtIndex(bgIndex + 1);
+              else if (ctrl.type === 'prev') playTrackAtIndex(bgIndex - 1);
+              else if (ctrl.type === 'playlist') setShowPlaylist(true);
+              else if (ctrl.type === 'select' && typeof ctrl.index === 'number') playTrackAtIndex(ctrl.index);
             }}
             onListeningChange={setJarvisMicBusy}
             screenCtrl={{
@@ -1303,6 +1331,34 @@ export default function App() {
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {bgPlaylist.length > 1 && (
+                  <>
+                    <button
+                      onClick={() => playTrackAtIndex(bgIndex - 1)}
+                      className="rounded-lg border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-1.5 py-1 text-[10px] text-slate-200"
+                      title="Previous song"
+                    >
+                      ⏮
+                    </button>
+                    <button
+                      onClick={() => playTrackAtIndex(bgIndex + 1)}
+                      className="rounded-lg border border-cyan-400/35 bg-cyan-500/15 hover:bg-cyan-500/25 px-2 py-1 text-[10px] text-cyan-200 font-medium"
+                      title="Next / Change song"
+                    >
+                      Next ⏭
+                    </button>
+                    <button
+                      onClick={() => setShowPlaylist((s) => !s)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] ${
+                        showPlaylist
+                          ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                          : 'border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-slate-200'
+                      }`}
+                    >
+                      List ({bgPlaylist.length})
+                    </button>
+                  </>
+                )}
                 <button
                   onClick={() => setShowBgVideo((s) => !s)}
                   className="rounded-lg border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-2 py-1 text-[10px] text-slate-200"
@@ -1321,6 +1377,9 @@ export default function App() {
                 <button
                   onClick={() => {
                     setBgMedia(null);
+                    setBgPlaylist([]);
+                    setBgIndex(0);
+                    setShowPlaylist(false);
                     setShowBgVideo(false);
                     try { (window as any).AuraAndroidBridge?.stopBackgroundMedia?.(); } catch {}
                   }}
@@ -1330,6 +1389,27 @@ export default function App() {
                 </button>
               </div>
             </div>
+            {showPlaylist && bgPlaylist.length > 0 && (
+              <div className="mt-2 max-h-44 overflow-y-auto space-y-1 border-t border-white/10 pt-2">
+                {bgPlaylist.map((track, idx) => (
+                  <button
+                    key={track.videoId + idx}
+                    onClick={() => playTrackAtIndex(idx)}
+                    className={`w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
+                      idx === bgIndex
+                        ? 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-100'
+                        : 'hover:bg-white/[0.07] text-slate-300'
+                    }`}
+                  >
+                    <span className="truncate">
+                      <span className="font-mono text-slate-400 mr-1.5">{idx + 1}.</span>
+                      {track.title}
+                    </span>
+                    <span className="text-[9px] text-slate-400 shrink-0">{idx === bgIndex ? 'Playing' : 'Play'}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {/* Always mounted inside App.tsx on web/video mode; on Android Companion audio runs in JarvisMediaService so it survives swiping app from Recents */}
             {(showBgVideo || !(window as any).AuraAndroidBridge?.playBackgroundMedia) && (
               <div className={showBgVideo ? 'mt-2.5 rounded-xl overflow-hidden border border-white/10' : 'pointer-events-none fixed bottom-0 right-0 w-[200px] h-[112px] opacity-[0.01] -z-10'}>

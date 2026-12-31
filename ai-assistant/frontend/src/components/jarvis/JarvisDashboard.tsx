@@ -55,6 +55,7 @@ export default function JarvisDashboard({
   onNavigate,
   onPlayMedia,
   onStopMedia,
+  onMediaControl,
   onListeningChange,
   screenCtrl,
 }: {
@@ -66,8 +67,9 @@ export default function JarvisDashboard({
   globalWakeEnabled: boolean;
   onGlobalWakeChange: (enabled: boolean, wakeWord: string) => void;
   onNavigate?: (view: AppView) => void;
-  onPlayMedia?: (media: { videoId: string; title: string; channel: string; url: string; embedUrl: string; showVideo?: boolean }) => void;
+  onPlayMedia?: (media: { videoId: string; title: string; channel: string; url: string; embedUrl: string; showVideo?: boolean; playlist?: Array<{ videoId: string; title: string; channel: string; url: string; embedUrl: string }> }) => void;
   onStopMedia?: () => void;
+  onMediaControl?: (ctrl: { type: 'next' | 'prev' | 'playlist' | 'select'; index?: number }) => void;
   onListeningChange?: (listening: boolean) => void;
   screenCtrl: GlobalScreenCtrl;
 }) {
@@ -657,10 +659,19 @@ export default function JarvisDashboard({
           url: action.url || `https://www.youtube.com/watch?v=${action.videoId}`,
           embedUrl: action.embedUrl,
           showVideo: Boolean(action.showVideo),
+          playlist: Array.isArray(action.playlist) ? action.playlist : undefined,
         });
         // Speak short crisp confirmation without talking over the song
         if (speakReply) await speakText(`Playing ${action.title || 'your song'} in the background.`);
         return;
+      } else if (action?.type === 'next_youtube') {
+        onMediaControl?.({ type: 'next' });
+      } else if (action?.type === 'prev_youtube') {
+        onMediaControl?.({ type: 'prev' });
+      } else if (action?.type === 'show_playlist') {
+        onMediaControl?.({ type: 'playlist' });
+      } else if (action?.type === 'select_youtube' && typeof action.index === 'number') {
+        onMediaControl?.({ type: 'select', index: action.index });
       } else if (action?.type === 'stop_youtube') {
         onStopMedia?.();
       } else if (action?.type === 'start_screen_share') {

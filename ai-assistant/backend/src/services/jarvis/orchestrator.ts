@@ -3,7 +3,7 @@ import { newId } from '../../utils/crypto.js';
 import { writeAudit } from '../../utils/audit.js';
 import { generateWithFallback, type ChatMessage } from '../../providers/aiOrchestrator.js';
 import { searchWeb } from '../../tools/webSearch.js';
-import { searchTopYouTubeVideo } from '../../tools/youtubeSearch.js';
+import { searchTopYouTubeVideo, searchYouTubePlaylist } from '../../tools/youtubeSearch.js';
 import { isElevenLabsConfigured } from '../elevenlabs.js';
 import {
   aiExtractAndSaveImportantMemories,
@@ -336,13 +336,53 @@ export function parseWhatsAppCommand(prompt: string): { recipient: string; messa
   return null;
 }
 
-function resolveMediaRequest(prompt: string): { kind: 'play'; query: string; showVideo: boolean } | { kind: 'stop' } | null {
+type MediaRequest =
+  | { kind: 'play'; query: string; showVideo: boolean }
+  | { kind: 'stop' }
+  | { kind: 'next' }
+  | { kind: 'prev' }
+  | { kind: 'playlist' }
+  | { kind: 'select'; index: number }
+  | null;
+
+function resolveMediaRequest(prompt: string): MediaRequest {
   const raw = prompt.trim();
   const lower = raw.toLowerCase();
 
   // Never hijack non-media requests (alarms, reminders, calls, WhatsApp, system controls)
   if (/\b(alarm|reminder|timer|call|whatsapp|shutdown|volume|brightness)\b/i.test(raw) || /अलार्म|रिमाइंडर|कॉल/.test(raw)) {
     return null;
+  }
+
+  // Next / Change song
+  if (
+    /\b(change|next|skip|badal|badlo|agla|dusra|doosra)\b.*\b(song|music|gaana|gana|track)\b|\b(song|music|gaana|gana|track)\b.*\b(change|next|skip|badal|badlo)\b|^(?:change\s+song|next\s+song|agla\s+gaana|gaana\s+badal(?:\s*do|\s*de)?)$/i.test(lower) ||
+    /(गाना|सॉन्ग).*(बदल|चेंज|अगला|दूसरा)|(बदल|चेंज|अगला).*(गाना|सॉन्ग)/.test(raw)
+  ) {
+    return { kind: 'next' };
+  }
+
+  // Previous song
+  if (
+    /\b(prev|previous|pichla|pichhla|last)\b.*\b(song|music|gaana|gana|track)\b|\b(song|music|gaana|gana|track)\b.*\b(prev|previous|pichla|pichhla)\b/i.test(lower) ||
+    /(पिछला).*(गाना|सॉन्ग)/.test(raw)
+  ) {
+    return { kind: 'prev' };
+  }
+
+  // Open / show playlist
+  if (
+    /\b(open|show|dikha|dikhao|khol|kholo)\b.*\b(playlist|queue)\b|\b(playlist|queue)\b.*\b(open|show|dikha|dikhao|khol|kholo)\b/i.test(lower) ||
+    /(प्लेलिस्ट).*(खोल|दिखा)/.test(raw)
+  ) {
+    return { kind: 'playlist' };
+  }
+
+  // Select Nth song from playlist ("play song 3", "3rd song play kar")
+  const numMatch = lower.match(/\b(?:song|gaana|track|number|#)\s*(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:song|gaana|track)\b/);
+  if (numMatch && /\b(play|chala|baja|laga|sunao)\b/i.test(lower)) {
+    const idx = Number(numMatch[1] || numMatch[2]);
+    if (idx >= 1 && idx <= 20) return { kind: 'select', index: idx - 1 };
   }
 
   // Stop / close background song or video player
@@ -358,6 +398,21 @@ function resolveMediaRequest(prompt: string): { kind: 'play'; query: string; sho
     (/\b(song|songs|gaana|gaane|gana|music|audio)\b/i.test(raw) || /गाना|गाने|सॉन्ग/.test(raw)) &&
     !(/\b(video|show|episode|movie|cartoon|comedy|watch|dikha)\b/i.test(raw) || /वीडियो|शो|एपिसोड|दिखा/.test(raw));
   const showVideo = !isAudioSongOnly;
+
+  // Generic song / genre requests ("koi bhi hindi song play kar de", "old hindi song chala", "romantic gaana bajao")
+  if (
+    (/\b(song|songs|gaana|gaane|gana|music)\b/i.test(lower) || /गाना|गाने|सॉन्ग/.test(raw)) &&
+    (/\b(play|bajao|baja|chalao|chala|sunao|suna|lagao|laga|koi\s*bhi|any|old|new|hindi|punjabi|sad|romantic|lofi|bhajan|party)\b/i.test(lower) ||
+      /बजा|चला|सुना|लगा|प्ले|हिंदी|पुराना|नया|कोई\s*भी/.test(raw))
+  ) {
+    const cleanedGenre = raw
+      .replace(/\b(play|kar|karo|kr|do|de|please|koi\s*bhi|any|baja|bajao|chala|chalao|suna|sunao|laga|lagao|ke\s*liye|background\s*mein|background\s*me|in\s*background|song|songs|gaana|gaane|gana|music)\b/gi, ' ')
+      .replace(/(?:बजाओ|बजा|चलाओ|चला|सुनाओ|सुना|लगाओ|लगा|प्ले|करो|कर|दे|दो|कोई\s*भी|गाना|गाने|सॉन्ग)/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const query = cleanedGenre ? `${cleanedGenre} songs` : 'latest hindi hit songs';
+    return { kind: 'play', query, showVideo: false };
+  }
 
   // Universal Play/Watch/Show detector (Hindi Devanagari + Hinglish + English)
   const patterns: RegExp[] = [
@@ -380,7 +435,7 @@ function resolveMediaRequest(prompt: string): { kind: 'play'; query: string; sho
         .replace(/\s+/g, ' ')
         .trim();
       if (q.length >= 2 && !/^(pause|resume|it|this|that|karo|do|de|ye|yeh|wo|woh)$/i.test(q)) {
-        return { kind: 'play', query: q, showVideo };
+        return { kind: 'play', query: isAudioSongOnly ? `${q} song` : q, showVideo };
       }
     }
   }
@@ -1001,8 +1056,26 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
         return getJarvisRun(userId, runId);
       }
 
+      if (musicReq?.kind === 'next' || musicReq?.kind === 'prev' || musicReq?.kind === 'playlist' || musicReq?.kind === 'select') {
+        const actionType =
+          musicReq.kind === 'next' ? 'next_youtube'
+            : musicReq.kind === 'prev' ? 'prev_youtube'
+              : musicReq.kind === 'playlist' ? 'show_playlist'
+                : 'select_youtube';
+        const reply =
+          musicReq.kind === 'next' ? 'Done! Playlist se agla gaana play kar raha hoon.'
+            : musicReq.kind === 'prev' ? 'Done! Playlist se pichhla gaana play kar raha hoon.'
+              : musicReq.kind === 'playlist' ? 'Done! Poori song playlist open kar di hai — jo gaana sunna ho bol dein ya tap karein.'
+                : `Done! Playlist ka song #${musicReq.index + 1} play kar raha hoon.`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: actionType, ...(musicReq.kind === 'select' ? { index: musicReq.index } : {}) } }), runId);
+        logStep(runId, 'desktop', 'completed', `Media playlist control: ${musicReq.kind}`, '', Date.now() - t0);
+        return getJarvisRun(userId, runId);
+      }
+
       if (musicReq?.kind === 'play') {
-        const video = await searchTopYouTubeVideo(musicReq.query);
+        const playlist = await searchYouTubePlaylist(musicReq.query, 10);
+        const video = playlist[0] || (await searchTopYouTubeVideo(musicReq.query));
         if (video) {
           const clientAction = {
             type: 'play_youtube',
@@ -1012,14 +1085,15 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
             url: video.url,
             embedUrl: video.embedUrl,
             showVideo: musicReq.showVideo,
+            playlist: playlist.length > 0 ? playlist : [video],
           };
           const reply = musicReq.showVideo
             ? `Playing **${video.title}** (${video.channel}) right here on the mini screen — aap dekh sakte ho!\n\n[Open on YouTube →](${video.url})`
-            : `Playing **${video.title}** (${video.channel}) right here in the background — aap aaram se apna dashboard use karte raho!\n\n[Open on YouTube →](${video.url})`;
+            : `Playing **${video.title}** (${video.channel}) background mein! ${playlist.length > 1 ? `Saath mein **${playlist.length} songs ki playlist** load ho gayi hai — jab chaho **"change song"** ya **"playlist open kar"** bol dena.` : ''}\n\n[Open on YouTube →](${video.url})`;
           db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
             .run(reply, JSON.stringify({ client_action: clientAction }), runId);
           logStep(runId, 'desktop', 'completed', `Auto-playing: ${video.title}`, video.url, Date.now() - t0);
-          writeAudit('jarvis.media.play_youtube', { userId, resource: video.videoId, details: { query: musicReq.query, title: video.title } });
+          writeAudit('jarvis.media.play_youtube', { userId, resource: video.videoId, details: { query: musicReq.query, title: video.title, playlistCount: playlist.length } });
           return getJarvisRun(userId, runId);
         }
         const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(musicReq.query)}`;
