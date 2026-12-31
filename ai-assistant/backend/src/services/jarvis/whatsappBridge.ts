@@ -13,6 +13,15 @@ import { newId } from '../../utils/crypto.js';
 import { writeAudit } from '../../utils/audit.js';
 import { generateWithFallback } from '../../providers/aiOrchestrator.js';
 import { callDesktopAgent } from './desktopBridge.js';
+import { upsertMemoryToPinecone } from '../vectorMemory.js';
+
+export function isImportantWhatsAppNote(text: string): boolean {
+  const t = String(text || '').toLowerCase();
+  return (
+    /\b(yaad\s*dila|bata\s*dena|bol\s*dena|keh\s*dena|remind|inform|installment|emi|payment|paise|udhar|bill|due\s*date|tarikh|tareekh|meeting|appointment|interview|exam|call\s*back|zaroori|important|urgent)\b/i.test(t) ||
+    /(याद\s*दिला|बता\s*देना|बोल\s*देना|कह\s*देना|किश्त|तारीख|पेमेंट|पैसे|जरूरी|अर्जेंट)/.test(String(text || ''))
+  );
+}
 
 export function isUrgentWhatsAppMessage(text: string): boolean {
   const raw = String(text || '');
@@ -498,31 +507,48 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
         session.contacts.set(senderName.toLowerCase(), senderPhone ? `${senderPhone}@s.whatsapp.net` : jid);
       }
 
-      // URGENT MESSAGE DETECTION: Ring laptop + phone + notify user's own WhatsApp!
-      if (isUrgentWhatsAppMessage(text)) {
+      const isUrgent = isUrgentWhatsAppMessage(text);
+      const isNote = isImportantWhatsAppNote(text);
+
+      // Save important/reminder WhatsApp messages directly into long-term memory + Pinecone so JARVIS remembers & reports them when user returns!
+      if (isUrgent || isNote) {
+        try {
+          const memId = newId('mem');
+          const memContent = `WhatsApp Note from ${senderName} (${displayPhone}): ${text}`;
+          db.prepare('INSERT INTO user_memory (id, user_id, content, category) VALUES (?, ?, ?, ?)').run(
+            memId, userId, memContent, 'important_event'
+          );
+          void upsertMemoryToPinecone(userId, memId, memContent, 'important_event', new Date().toISOString());
+        } catch { /* ignore duplicate/db */ }
+      }
+
+      if (isUrgent || isNote) {
         const alertId = newId('urg');
+        const alertMsg = isUrgent ? text : `📌 Note from ${senderName}: ${text}`;
         db.prepare(`
           INSERT INTO jarvis_urgent_alerts (id, user_id, sender_name, sender_phone, message)
           VALUES (?, ?, ?, ?, ?)
-        `).run(alertId, userId, senderName, senderPhone, text);
+        `).run(alertId, userId, senderName, senderPhone, alertMsg);
         writeAudit('jarvis.whatsapp.urgent_alert', { userId, resource: senderPhone || jid, details: { senderName, text: text.slice(0, 120) } });
 
-        // 1. Ring Laptop speakers + Windows balloon notification via Desktop Agent
-        void callDesktopAgent(userId, '/system/urgent-ring', {
-          method: 'POST',
-          body: { sender: senderName, message: text },
-          timeoutMs: 4000,
-        }).catch(() => {});
+        if (isUrgent) {
+          // 1. Ring Laptop speakers + Windows balloon notification via Desktop Agent
+          void callDesktopAgent(userId, '/system/urgent-ring', {
+            method: 'POST',
+            body: { sender: senderName, message: text },
+            timeoutMs: 4000,
+          }).catch(() => {});
 
-        // 2. Send high-priority alert to the user's OWN WhatsApp so their phone rings even away from PC
-        const ownRaw = session.sock?.user?.id || '';
-        const ownPhone = ownRaw ? ownRaw.split(':')[0].split('@')[0] : '';
-        if (ownPhone && session.sock && session.status === 'connected') {
-          const selfJid = `${ownPhone}@s.whatsapp.net`;
-          if (selfJid !== jid) {
-            void session.sock.sendMessage(selfJid, {
-              text: `🚨 *URGENT WHATSAPP ALERT* 🚨\n*From:* ${senderName} (${displayPhone})\n*Message:* "${text}"\n\nPlease reply or call immediately!`,
-            }).catch(() => {});
+          // 2. Send high-priority alert to the user's OWN WhatsApp so their phone rings even away from PC
+          const ownRaw = session.sock?.user?.id || '';
+          const ownPhone = ownRaw ? ownRaw.split(':')[0].split('@')[0] : '';
+          if (ownPhone && session.sock && session.status === 'connected') {
+            const selfJid = `${ownPhone}@s.whatsapp.net`;
+            if (selfJid !== jid) {
+              void session.sock.sendMessage(selfJid, {
+                text: `🚨 *URGENT WHATSAPP ALERT* 🚨\n*From:* ${senderName} (${displayPhone})\n*Message:* "${text}"\n\nPlease reply or call immediately!`,
+              }).catch(() => {});
+            }
           }
         }
       }
