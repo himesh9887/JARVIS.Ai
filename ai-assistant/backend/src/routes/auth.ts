@@ -2,7 +2,16 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { getDb } from '../database/db.js';
 import { env } from '../config/env.js';
-import { generateSessionToken, hashPassword, hashToken, newId, verifyPassword } from '../utils/crypto.js';
+import {
+  buildAccountRestoreToken,
+  buildSelfContainedSessionToken,
+  generateSessionToken,
+  hashPassword,
+  hashToken,
+  newId,
+  verifyAccountRestoreToken,
+  verifyPassword,
+} from '../utils/crypto.js';
 import { SESSION_COOKIE, requireAuth } from '../middleware/auth.js';
 import { writeAudit } from '../utils/audit.js';
 
@@ -18,12 +27,40 @@ const registerSchema = z.object({
 const loginSchema = z.object({
   email: z.string().min(1).max(160),
   password: z.string().min(1),
+  accountRestoreToken: z.string().optional(),
 });
 
-function issueSession(userId: string, req: any, res: any): string {
+function issueSession(userId: string, req: any, res: any): { rawToken: string; accountRestoreToken?: string } {
   const db = getDb();
-  const rawToken = generateSessionToken();
-  const expiresAt = new Date(Date.now() + env.sessionTtlHours * 3600 * 1000).toISOString();
+  const uRow = db.prepare('SELECT id, email, password_hash, display_name, phone, role, plan FROM users WHERE id = ?').get(userId) as any;
+  const expiresAtMs = Date.now() + env.sessionTtlHours * 3600 * 1000;
+  const expiresAt = new Date(expiresAtMs).toISOString();
+  const rawToken = uRow
+    ? buildSelfContainedSessionToken(
+        {
+          id: uRow.id,
+          email: uRow.email,
+          display_name: uRow.display_name,
+          phone: uRow.phone || '',
+          role: uRow.role,
+          plan: uRow.plan,
+          password_hash: uRow.password_hash,
+        },
+        expiresAtMs
+      )
+    : generateSessionToken();
+  const accountRestoreToken = uRow
+    ? buildAccountRestoreToken({
+        id: uRow.id,
+        email: uRow.email,
+        display_name: uRow.display_name,
+        phone: uRow.phone || '',
+        role: uRow.role,
+        plan: uRow.plan,
+        password_hash: uRow.password_hash,
+      })
+    : undefined;
+
   db.prepare(`
     INSERT INTO user_sessions (id, user_id, token_hash, ip_address, user_agent, expires_at)
     VALUES (?, ?, ?, ?, ?, ?)
@@ -36,7 +73,7 @@ function issueSession(userId: string, req: any, res: any): string {
     expires: new Date(expiresAt),
     path: '/',
   });
-  return rawToken;
+  return { rawToken, accountRestoreToken };
 }
 
 authRouter.post('/register', (req, res) => {
@@ -73,10 +110,11 @@ authRouter.post('/register', (req, res) => {
     db.prepare('INSERT INTO admin_users (user_id) VALUES (?)').run(userId);
   }
 
-  const sessionToken = issueSession(userId, req, res);
+  const { rawToken: sessionToken, accountRestoreToken } = issueSession(userId, req, res);
   writeAudit('auth.register', { userId, ip: req.ip, details: { role } });
   res.status(201).json({
     sessionToken,
+    accountRestoreToken,
     user: { id: userId, email, display_name: cleanName, phone: cleanPhone, role, plan: role === 'superadmin' ? 'enterprise' : 'free' },
   });
 });
@@ -89,10 +127,25 @@ authRouter.post('/login', (req, res) => {
   }
   const identifier = parsed.data.email.trim().toLowerCase();
   const db = getDb();
-  const user = (
+  let user = (
     db.prepare('SELECT id, email, password_hash, display_name, phone, role, plan, is_blocked FROM users WHERE LOWER(email) = ?').get(identifier) ||
     db.prepare('SELECT id, email, password_hash, display_name, phone, role, plan, is_blocked FROM users WHERE LOWER(display_name) = ? LIMIT 1').get(identifier)
   ) as any;
+
+  // Restore user from signed accountRestoreToken if server storage restarted (e.g. Render ephemeral disk)
+  if (!user && parsed.data.accountRestoreToken) {
+    const p = verifyAccountRestoreToken(parsed.data.accountRestoreToken);
+    if (p && (p.email.toLowerCase() === identifier || p.display_name.toLowerCase() === identifier)) {
+      try {
+        db.prepare('INSERT OR IGNORE INTO users (id, email, password_hash, display_name, phone, role, plan) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(p.id, p.email.toLowerCase(), p.password_hash, p.display_name, p.phone || '', p.role || 'user', p.plan || 'free');
+        db.prepare('INSERT OR IGNORE INTO user_profiles (user_id) VALUES (?)').run(p.id);
+        db.prepare('INSERT OR IGNORE INTO subscriptions (id, user_id, plan, status) VALUES (?, ?, ?, ?)').run(newId('sub'), p.id, p.plan || 'free', 'active');
+        user = db.prepare('SELECT id, email, password_hash, display_name, phone, role, plan, is_blocked FROM users WHERE id = ?').get(p.id) as any;
+      } catch { /* ignore */ }
+    }
+  }
+
   if (!user || !verifyPassword(parsed.data.password, user.password_hash)) {
     writeAudit('auth.login_failed', { ip: req.ip, details: { identifier } });
     res.status(401).json({ error: 'Invalid email/name or password' });
@@ -102,10 +155,11 @@ authRouter.post('/login', (req, res) => {
     res.status(403).json({ error: 'Account is suspended. Contact administrator.' });
     return;
   }
-  const sessionToken = issueSession(user.id, req, res);
+  const { rawToken: sessionToken, accountRestoreToken } = issueSession(user.id, req, res);
   writeAudit('auth.login', { userId: user.id, ip: req.ip });
   res.json({
     sessionToken,
+    accountRestoreToken,
     user: { id: user.id, email: user.email, display_name: user.display_name, phone: user.phone || '', role: user.role, plan: user.plan },
   });
 });
@@ -132,7 +186,7 @@ authRouter.post('/superadmin-login', (req, res) => {
       db.prepare('INSERT OR IGNORE INTO admin_users (user_id) VALUES (?)').run(id);
       sa = db.prepare('SELECT id, email, display_name, phone, role, plan, is_blocked FROM users WHERE id = ?').get(id);
     }
-    const sessionToken = issueSession(sa.id, req, res);
+    const { rawToken: sessionToken } = issueSession(sa.id, req, res);
     writeAudit('auth.superadmin_login', { userId: sa.id, ip: req.ip });
     res.json({ sessionToken, user: sa });
     return;
@@ -169,7 +223,19 @@ authRouter.post('/logout', (req, res) => {
 authRouter.get('/me', requireAuth, (req, res) => {
   const db = getDb();
   const profile = db.prepare('SELECT * FROM user_profiles WHERE user_id = ?').get(req.user!.id) || {};
-  res.json({ user: req.user, profile });
+  const uRow = db.prepare('SELECT id, email, password_hash, display_name, phone, role, plan FROM users WHERE id = ?').get(req.user!.id) as any;
+  const accountRestoreToken = uRow
+    ? buildAccountRestoreToken({
+        id: uRow.id,
+        email: uRow.email,
+        display_name: uRow.display_name,
+        phone: uRow.phone || '',
+        role: uRow.role,
+        plan: uRow.plan,
+        password_hash: uRow.password_hash,
+      })
+    : undefined;
+  res.json({ user: req.user, profile, accountRestoreToken });
 });
 
 authRouter.patch('/profile', requireAuth, (req, res) => {

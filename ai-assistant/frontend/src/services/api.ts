@@ -1,4 +1,21 @@
 const TOKEN_STORAGE_KEY = 'aura_session_token';
+const ACCOUNT_RESTORE_KEY = 'aura_account_restore_v1';
+
+function getAccountRestoreToken(): string {
+  try {
+    return localStorage.getItem(ACCOUNT_RESTORE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setAccountRestoreToken(token?: string | null) {
+  try {
+    if (token) localStorage.setItem(ACCOUNT_RESTORE_KEY, token);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function getStoredToken(): string {
   try {
@@ -41,15 +58,22 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   // Auth
-  me: () => json<{ user: any; profile: any }>('/api/auth/me'),
+  me: async () => {
+    const res = await json<{ user: any; profile: any; accountRestoreToken?: string }>('/api/auth/me');
+    if (res.accountRestoreToken) setAccountRestoreToken(res.accountRestoreToken);
+    return res;
+  },
   register: async (email: string, password: string, displayName: string, phone?: string) => {
-    const res = await json<{ user: any; sessionToken?: string }>('/api/auth/register', opts('POST', { email, password, displayName, phone }));
+    const res = await json<{ user: any; sessionToken?: string; accountRestoreToken?: string }>('/api/auth/register', opts('POST', { email, password, displayName, phone }));
     if (res.sessionToken) setStoredToken(res.sessionToken);
+    if (res.accountRestoreToken) setAccountRestoreToken(res.accountRestoreToken);
     return res;
   },
   login: async (email: string, password: string) => {
-    const res = await json<{ user: any; sessionToken?: string }>('/api/auth/login', opts('POST', { email, password }));
+    const accountRestoreToken = getAccountRestoreToken();
+    const res = await json<{ user: any; sessionToken?: string; accountRestoreToken?: string }>('/api/auth/login', opts('POST', { email, password, accountRestoreToken }));
     if (res.sessionToken) setStoredToken(res.sessionToken);
+    if (res.accountRestoreToken) setAccountRestoreToken(res.accountRestoreToken);
     return res;
   },
   superAdminLogin: async (email: string, password: string) => {

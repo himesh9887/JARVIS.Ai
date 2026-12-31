@@ -28,3 +28,62 @@ export function generateSessionToken(): string {
 export function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
+
+function getSigningSecret(): string {
+  return process.env.SESSION_SECRET || process.env.JWT_SECRET || 'jarvis-aura-persistent-secret-2026-v1';
+}
+
+export function signPayload(payload: Record<string, unknown>): string {
+  const data = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSigningSecret()).update(data).digest('base64url');
+  return `${data}.${sig}`;
+}
+
+export function verifySignedPayload<T = Record<string, unknown>>(signed: string): T | null {
+  try {
+    const parts = String(signed || '').split('.');
+    if (parts.length !== 2) return null;
+    const [data, sig] = parts;
+    const expected = crypto.createHmac('sha256', getSigningSecret()).update(data).digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    return JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+export interface PersistentUserPayload {
+  id: string;
+  email: string;
+  display_name: string;
+  phone: string;
+  role: 'user' | 'admin' | 'superadmin';
+  plan: 'free' | 'pro' | 'enterprise';
+  password_hash: string;
+  exp?: number;
+}
+
+export function buildSelfContainedSessionToken(user: PersistentUserPayload, expiresAtMs: number): string {
+  return `jrvs1.${signPayload({ ...user, exp: expiresAtMs, jti: crypto.randomBytes(8).toString('hex') })}`;
+}
+
+export function verifySelfContainedSessionToken(token: string): PersistentUserPayload | null {
+  if (!token || !token.startsWith('jrvs1.')) return null;
+  const payload = verifySignedPayload<PersistentUserPayload>(token.slice(6));
+  if (!payload?.id || !payload?.email || !payload?.password_hash) return null;
+  if (payload.exp && payload.exp <= Date.now()) return null;
+  return payload;
+}
+
+export function buildAccountRestoreToken(user: PersistentUserPayload): string {
+  return `jrva1.${signPayload(user as unknown as Record<string, unknown>)}`;
+}
+
+export function verifyAccountRestoreToken(token: string): PersistentUserPayload | null {
+  if (!token || !token.startsWith('jrva1.')) return null;
+  const payload = verifySignedPayload<PersistentUserPayload>(token.slice(6));
+  if (!payload?.id || !payload?.email || !payload?.password_hash) return null;
+  return payload;
+}

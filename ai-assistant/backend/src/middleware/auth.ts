@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { getDb } from '../database/db.js';
-import { hashToken } from '../utils/crypto.js';
+import { hashToken, newId, verifySelfContainedSessionToken } from '../utils/crypto.js';
 
 export const SESSION_COOKIE = 'aura_session';
 
@@ -30,12 +30,39 @@ export function attachSession(req: Request, _res: Response, next: NextFunction):
   if (!token) return next();
 
   const db = getDb();
-  const row = db.prepare(`
+  let row = db.prepare(`
     SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.display_name, u.phone, u.role, u.plan, u.is_blocked, u.chat_enabled, u.access_json
     FROM user_sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?
   `).get(hashToken(token)) as (AuthUser & { session_id: string; expires_at: string; access_json?: string }) | undefined;
+
+  // Auto-rehydrate session & user if server disk restarted (e.g. Render ephemeral storage)
+  if (!row && token.startsWith('jrvs1.')) {
+    const p = verifySelfContainedSessionToken(token);
+    if (p) {
+      try {
+        const existingUser = db.prepare('SELECT id FROM users WHERE id = ? OR LOWER(email) = ?').get(p.id, p.email.toLowerCase()) as { id: string } | undefined;
+        const targetUserId = existingUser?.id || p.id;
+        if (!existingUser) {
+          db.prepare('INSERT OR IGNORE INTO users (id, email, password_hash, display_name, phone, role, plan) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(targetUserId, p.email.toLowerCase(), p.password_hash, p.display_name, p.phone || '', p.role || 'user', p.plan || 'free');
+          db.prepare('INSERT OR IGNORE INTO user_profiles (user_id) VALUES (?)').run(targetUserId);
+          db.prepare('INSERT OR IGNORE INTO subscriptions (id, user_id, plan, status) VALUES (?, ?, ?, ?)').run(newId('sub'), targetUserId, p.plan || 'free', 'active');
+        }
+        const sesId = newId('ses');
+        const expIso = new Date(p.exp || Date.now() + 87600 * 3600 * 1000).toISOString();
+        db.prepare('INSERT OR IGNORE INTO user_sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)')
+          .run(sesId, targetUserId, hashToken(token), expIso);
+        row = db.prepare(`
+          SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.display_name, u.phone, u.role, u.plan, u.is_blocked, u.chat_enabled, u.access_json
+          FROM user_sessions s
+          JOIN users u ON u.id = s.user_id
+          WHERE s.token_hash = ?
+        `).get(hashToken(token)) as (AuthUser & { session_id: string; expires_at: string; access_json?: string }) | undefined;
+      } catch { /* ignore rehydration error */ }
+    }
+  }
 
   if (!row) return next();
   if (new Date(row.expires_at).getTime() <= Date.now()) {
