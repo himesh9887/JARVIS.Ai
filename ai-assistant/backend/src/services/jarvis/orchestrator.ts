@@ -18,6 +18,7 @@ import {
   parseLiveAvailabilityCommand,
   sendDirectWhatsAppViaBaileys,
   setUserLiveAvailability,
+  setWhatsAppAutoReply,
 } from './whatsappBridge.js';
 import { createReminder, parseReminderCommand } from './reminders.js';
 import { listDeviceLocations, setLostMode } from './deviceSync.js';
@@ -733,6 +734,34 @@ export interface OrchestrateOptions {
   onEvent?: (event: string, data: unknown) => void;
 }
 
+function isReturnGreeting(prompt: string): boolean {
+  const clean = prompt.trim().toLowerCase().replace(/[!.,?]+$/g, '');
+  return /^(hi|hello|hey|hii|hiii|namaste|haan|han|haa|haan\s*bhai|main\s*aa\s*gaya|aa\s*gaya|i\s*am\s*back|online\s*hoon|free\s*ho\s*gaya|batao|bata|kya\s*hua)$/i.test(clean);
+}
+
+function parseWatchWhatsAppCommand(prompt: string): { note: string } | null {
+  const raw = prompt.trim();
+  const lower = raw.toLowerCase();
+  const mentionsWatch =
+    /\b(whatsapp\s*(?:pe|par|ko)?\s*(?:dekhte\s*rehna|dekhna|handle\s*kar|sambhal)|koi\s*(?:bhi\s*)?(?:message|msg)\s*(?:kare|aaye).*(?:baat\s*kar|reply|note)|note\s*kar\s*lena)\b/i.test(lower) ||
+    /(व्हाट्सएप.*देखते\s*रहना|मैसेज\s*करे.*बात\s*कर|नोट\s*कर\s*लेना)/.test(raw);
+  if (!mentionsWatch) return null;
+  let note = 'Sir abhi busy hain / kaam kar rahe hain';
+  if (/\b(aaram|aram|rest|so\s*raha|so\s*rha|sleeping|sleep)\b/i.test(lower)) {
+    note = 'Sir abhi aaram kar rahe hain / so rahe hain';
+  } else if (/\b(kaam|work|meeting|drive|driving|busy)\b/i.test(lower)) {
+    note = 'Sir abhi kaam mein busy hain';
+  }
+  return { note };
+}
+
+function parseFollowUpToLastBriefed(prompt: string): string | null {
+  const raw = prompt.trim();
+  const m = raw.match(/^(?:(?:haan|han|ok|theek\s*hai)\s*[,!]?\s*)?(?:unko|unhe|use|usse|inko|inhe)\s+(?:bol\s*(?:do|de|dena)|bata\s*(?:do|de|dena)|message\s*kar\s*(?:do|de|dena)|reply\s*kar\s*(?:do|de|dena)|likh\s*(?:do|de))\s+(?:ki\s+)?(.+)$/i)
+    || raw.match(/^(?:bol\s*(?:do|de)|reply\s*kar\s*(?:do|de)|message\s*kar\s*(?:do|de))\s+(?:ki\s+)?(.+)$/i);
+  return m?.[1]?.trim() || null;
+}
+
 function isWhatsAppBriefingQuery(prompt: string): boolean {
   const lower = prompt.toLowerCase();
   if (/\b(bhej|send|message\s+kar|msg\s+kar)\b/i.test(lower)) return false;
@@ -905,6 +934,111 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
   }
 
   try {
+    const tWa0 = Date.now();
+    const watchWa = parseWatchWhatsAppCommand(opts.prompt);
+    if (watchWa) {
+      setWhatsAppAutoReply(userId, true);
+      setUserLiveAvailability(userId, true, watchWa.note);
+      const reply = `Bilkul Sir! Maine **WhatsApp Auto-Reply & Watch Mode ON** kar diya hai (*Status: "${watchWa.note}"*).\n\nKoi bhi message karega toh main unhe aapka status bata kar baat kar lunga aur jo bhi kaam/note bolega use save kar lunga. Jab aap wapas aakar **"Hi"** bolenge, main aapko sab report kar dunga! ✅`;
+      db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+      logStep(runId, 'desktop', 'completed', 'Enabled WhatsApp Watch & Auto-Reply Mode', watchWa.note, Date.now() - tWa0);
+      return getJarvisRun(userId, runId);
+    }
+
+    // Proactive WhatsApp Briefing when user comes back online and says "Hi" / "Hello" / etc.
+    if (isReturnGreeting(opts.prompt)) {
+      const unbriefed = db.prepare(`
+        SELECT id, sender_jid, sender_name, sender_phone, incoming_text, final_reply, suggested_reply, status, created_at
+        FROM jarvis_whatsapp_inbox
+        WHERE user_id = ? AND briefed_at IS NULL
+        ORDER BY created_at ASC
+        LIMIT 15
+      `).all(userId) as Array<{ id: string; sender_jid: string; sender_name: string; sender_phone: string; incoming_text: string; final_reply: string; suggested_reply: string; status: string; created_at: string }>;
+
+      if (unbriefed.length > 0) {
+        const lines: string[] = [
+          `Welcome back Sir! Jab aap busy the tab aapke WhatsApp par **${unbriefed.length} naye message** aaye the:\n`,
+        ];
+        unbriefed.forEach((m, idx) => {
+          const phonePart = m.sender_phone ? ` (+${m.sender_phone})` : '';
+          const rep = m.final_reply || m.suggested_reply;
+          lines.push(`**${idx + 1}. ${m.sender_name}${phonePart}:** "${m.incoming_text}"`);
+          if (rep) lines.push(`   ↳ *Maine unhe reply diya:* "${rep}"`);
+        });
+        const latest = unbriefed[unbriefed.length - 1];
+        lines.push(
+          `\nAap chahein toh **${latest.sender_name}** se baat kar lein, ya mujhe yahin bol dein ki unhe kya reply bhejna hai (jaise: *"unko bol de kal kist daal dunga"* ya *"baad mein baat karunga"*) — main turant unhe WhatsApp par message bhej dunga!`
+        );
+
+        db.prepare("UPDATE jarvis_whatsapp_inbox SET briefed_at = datetime('now') WHERE user_id = ? AND briefed_at IS NULL").run(userId);
+        db.prepare('UPDATE jarvis_settings SET last_briefed_sender = ?, last_briefed_jid = ? WHERE user_id = ?')
+          .run(latest.sender_name, latest.sender_jid, userId);
+
+        const reply = lines.join('\n');
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        logStep(runId, 'memory', 'completed', `Proactively briefed ${unbriefed.length} WhatsApp message(s)`, latest.sender_name, Date.now() - tWa0);
+        return getJarvisRun(userId, runId);
+      }
+    }
+
+    // Direct follow-up reply to the last briefed WhatsApp sender ("unko bol de kal kist daal dunga")
+    const followUpMsg = !parseWhatsAppCommand(opts.prompt) ? parseFollowUpToLastBriefed(opts.prompt) : null;
+    if (followUpMsg) {
+      const stRow = db.prepare('SELECT last_briefed_sender, last_briefed_jid FROM jarvis_settings WHERE user_id = ?').get(userId) as { last_briefed_sender?: string; last_briefed_jid?: string } | undefined;
+      const target = stRow?.last_briefed_jid || stRow?.last_briefed_sender || '';
+      if (target) {
+        const liveRes = await sendDirectWhatsAppViaBaileys(userId, target, followUpMsg).catch(() => ({ sent: false, matchedName: undefined }));
+        if (liveRes.sent) {
+          const label = stRow?.last_briefed_sender || liveRes.matchedName || target;
+          const reply = `Done Sir! Maine **${label}** ko WhatsApp par message bhej diya hai: **"${followUpMsg}"** ✅`;
+          db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+          logStep(runId, 'desktop', 'completed', `Sent follow-up WhatsApp to ${label}`, followUpMsg, Date.now() - tWa0);
+          return getJarvisRun(userId, runId);
+        }
+      }
+    }
+
+    if (isWhatsAppBriefingQuery(opts.prompt)) {
+      const inbox = db.prepare(`
+        SELECT sender_name, sender_phone, incoming_text, final_reply, suggested_reply, status, created_at
+        FROM jarvis_whatsapp_inbox
+        WHERE user_id = ?
+        ORDER BY created_at DESC
+        LIMIT 15
+      `).all(userId) as Array<{ sender_name: string; sender_phone: string; incoming_text: string; final_reply: string | null; suggested_reply: string; status: string; created_at: string }>;
+
+      const notes = db.prepare(`
+        SELECT content, created_at FROM user_memory
+        WHERE user_id = ? AND content LIKE 'WhatsApp Note from %'
+        ORDER BY created_at DESC
+        LIMIT 10
+      `).all(userId) as Array<{ content: string; created_at: string }>;
+
+      const lines: string[] = [];
+      if (notes.length > 0) {
+        lines.push('📌 **Zaroori Yaad Dilane Wali Baatein (Saved Notes):**');
+        for (const n of notes) {
+          lines.push(`- ${n.content.replace(/^WhatsApp Note from /, '')}`);
+        }
+        lines.push('');
+      }
+      if (inbox.length > 0) {
+        lines.push(`💬 **Recent WhatsApp Messages (${inbox.length}):**`);
+        for (const m of inbox.slice(0, 10)) {
+          const phonePart = m.sender_phone ? ` (+${m.sender_phone})` : '';
+          const replyPart = m.final_reply || m.suggested_reply;
+          lines.push(`- **${m.sender_name}${phonePart}:** "${m.incoming_text}"\n  ↳ *JARVIS Reply (${m.status}):* ${replyPart}`);
+        }
+      } else if (notes.length === 0) {
+        lines.push('Abhi tak koi naya WhatsApp message ya pending note record nahi hua hai.');
+      }
+
+      const reply = lines.join('\n');
+      db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+      logStep(runId, 'memory', 'completed', `Compiled WhatsApp briefing (${notes.length} notes, ${inbox.length} messages)`, '', Date.now() - tWa0);
+      return getJarvisRun(userId, runId);
+    }
+
     // Only invoke tools needed for the hired specialist (keeps casual/coding/education replies BLAZING fast!)
     if (hired.id === 'desktop') {
       const t0 = Date.now();
@@ -1054,47 +1188,6 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
           : `WhatsApp message send nahi ho paya: ${cleanErr}`;
         db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
         writeAudit('jarvis.whatsapp.sent', { userId, resource: waCmd.recipient, details: { ok: r.ok, mode: (r.data as any)?.mode } });
-        return getJarvisRun(userId, runId);
-      }
-
-      if (isWhatsAppBriefingQuery(opts.prompt)) {
-        const inbox = db.prepare(`
-          SELECT sender_name, sender_phone, incoming_text, final_reply, suggested_reply, status, created_at
-          FROM jarvis_whatsapp_inbox
-          WHERE user_id = ?
-          ORDER BY created_at DESC
-          LIMIT 15
-        `).all(userId) as Array<{ sender_name: string; sender_phone: string; incoming_text: string; final_reply: string | null; suggested_reply: string; status: string; created_at: string }>;
-
-        const notes = db.prepare(`
-          SELECT content, created_at FROM user_memory
-          WHERE user_id = ? AND content LIKE 'WhatsApp Note from %'
-          ORDER BY created_at DESC
-          LIMIT 10
-        `).all(userId) as Array<{ content: string; created_at: string }>;
-
-        const lines: string[] = [];
-        if (notes.length > 0) {
-          lines.push('📌 **Zaroori Yaad Dilane Wali Baatein (Saved Notes):**');
-          for (const n of notes) {
-            lines.push(`- ${n.content.replace(/^WhatsApp Note from /, '')}`);
-          }
-          lines.push('');
-        }
-        if (inbox.length > 0) {
-          lines.push(`💬 **Recent WhatsApp Messages (${inbox.length}):**`);
-          for (const m of inbox.slice(0, 10)) {
-            const phonePart = m.sender_phone ? ` (+${m.sender_phone})` : '';
-            const replyPart = m.final_reply || m.suggested_reply;
-            lines.push(`- **${m.sender_name}${phonePart}:** "${m.incoming_text}"\n  ↳ *JARVIS Reply (${m.status}):* ${replyPart}`);
-          }
-        } else if (notes.length === 0) {
-          lines.push('Abhi tak koi naya WhatsApp message ya pending note record nahi hua hai.');
-        }
-
-        const reply = lines.join('\n');
-        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
-        logStep(runId, 'memory', 'completed', `Compiled WhatsApp briefing (${notes.length} notes, ${inbox.length} messages)`, '', Date.now() - t0);
         return getJarvisRun(userId, runId);
       }
 

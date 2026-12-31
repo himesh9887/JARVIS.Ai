@@ -184,7 +184,7 @@ async function draftReplyForIncoming(
     const relationshipHint = detectSenderRelationship(senderName, incomingText);
     const liveAvail = getUserLiveAvailability(userId);
     const availBlock = liveAvail.busy
-      ? `\nCURRENT LIVE STATUS OF ${user?.display_name || 'the user'} (HIGHEST PRIORITY — MUST FOLLOW): ${user?.display_name || 'The user'} is currently BUSY (${liveAvail.note || 'no time right now, will talk later'}). Whatever the sender asks (e.g. "kya kar raha hai", "baat karni hai", "hi", "call karo"), politely tell them this exact current activity/busy status in a natural human way matching their relationship tone, and say they will talk/reply later once free!`
+      ? `\nCURRENT LIVE STATUS OF ${user?.display_name || 'the user'} (HIGHEST PRIORITY — MUST FOLLOW): ${user?.display_name || 'The user'} is currently BUSY (${liveAvail.note || 'no time right now, will talk later'}). Whatever the sender asks (e.g. "kya kar raha hai", "kist deni hai", "baat karni hai", "hi"), politely tell them this exact current activity/busy status in a natural human way matching their relationship tone, AND clearly assure them: "Maine aapka message/kaam note kar liya hai, jaise hi wo free/online honge main unko bata dunga aur wo aapse baat kar lenge!"`
       : '';
 
     const res = await generateWithFallback(
@@ -791,7 +791,9 @@ export async function sendDirectWhatsAppViaBaileys(userId: string, recipient: st
   let targetJid = '';
   let matchedName = recipient;
 
-  if (/^\+?[\d\s()-]{8,20}$/.test(recipient) && cleanDigits.length >= 10 && cleanDigits.length <= 15) {
+  if (recipient.includes('@')) {
+    targetJid = recipient.trim();
+  } else if (/^\+?[\d\s()-]{8,20}$/.test(recipient) && cleanDigits.length >= 10 && cleanDigits.length <= 15) {
     const phone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
     targetJid = `${phone}@s.whatsapp.net`;
   } else {

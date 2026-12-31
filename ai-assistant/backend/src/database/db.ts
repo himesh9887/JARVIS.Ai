@@ -541,6 +541,9 @@ function initSchema(db: DatabaseSync): void {
     'ALTER TABLE jarvis_settings ADD COLUMN busy_mode INTEGER NOT NULL DEFAULT 0;',
     "ALTER TABLE jarvis_settings ADD COLUMN busy_note TEXT NOT NULL DEFAULT '';",
     'ALTER TABLE jarvis_settings ADD COLUMN lost_mode INTEGER NOT NULL DEFAULT 0;',
+    'ALTER TABLE jarvis_whatsapp_inbox ADD COLUMN briefed_at TEXT;',
+    "ALTER TABLE jarvis_settings ADD COLUMN last_briefed_sender TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE jarvis_settings ADD COLUMN last_briefed_jid TEXT NOT NULL DEFAULT '';",
   ];
   for (const sql of safeAlters) {
     try { db.exec(sql); } catch { /* already exists */ }
