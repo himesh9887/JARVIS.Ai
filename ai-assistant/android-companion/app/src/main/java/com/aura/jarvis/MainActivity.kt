@@ -397,6 +397,12 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ctx.startService(svc)
             }
+            try {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                    requestIgnoreBatteryOptimizations()
+                }
+            } catch (_: Exception) {}
             return true
         }
 
@@ -424,6 +430,12 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ctx.startService(svc)
             }
+            try {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                    requestIgnoreBatteryOptimizations()
+                }
+            } catch (_: Exception) {}
             return true
         }
 
@@ -440,6 +452,12 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ctx.startService(svc)
             }
+            try {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                    requestIgnoreBatteryOptimizations()
+                }
+            } catch (_: Exception) {}
             return true
         }
 
@@ -517,6 +535,12 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ctx.startService(svc)
             }
+            try {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                    requestIgnoreBatteryOptimizations()
+                }
+            } catch (_: Exception) {}
             return true
         }
 

@@ -1,6 +1,7 @@
 package com.aura.jarvis
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -320,6 +322,28 @@ class JarvisBackgroundVoiceService : Service(), TextToSpeech.OnInitListener {
             isSpeaking = false
             scheduleRestart(450L)
         }, estMs)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (shouldKeepListening) {
+            val restartIntent = Intent(applicationContext, JarvisBackgroundVoiceService::class.java).apply {
+                action = ACTION_START
+            }
+            val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    applicationContext, 4202, restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else {
+                PendingIntent.getService(
+                    applicationContext, 4202, restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 800L, pi)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

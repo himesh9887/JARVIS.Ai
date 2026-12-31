@@ -202,10 +202,10 @@ voiceRouter.get('/convai/session', async (_req, res) => {
  * Accepts `{ audioBase64, mimeType?, language? }` and transcribes via `whisper-1`.
  */
 voiceRouter.post('/transcribe', async (req, res) => {
-  if (!env.openaiApiKey) {
+  if (!env.openaiApiKey && !env.geminiApiKey) {
     res.status(503).json({
       configured: false,
-      error: 'Whisper STT requires OPENAI_API_KEY in backend/.env. Browser Web Speech API remains active.',
+      error: 'STT requires OPENAI_API_KEY or GEMINI_API_KEY in backend/.env. Browser Web Speech API remains active.',
     });
     return;
   }
@@ -216,27 +216,58 @@ voiceRouter.post('/transcribe', async (req, res) => {
   }
   try {
     const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
-    const buf = Buffer.from(cleanB64, 'base64');
     const mime = String(req.body?.mimeType || 'audio/webm');
-    const ext = mime.includes('mp4') ? 'mp4' : mime.includes('wav') ? 'wav' : 'webm';
-    const form = new FormData();
-    form.append('file', new Blob([buf], { type: mime }), `voice.${ext}`);
-    form.append('model', 'whisper-1');
-    if (req.body?.language) form.append('language', String(req.body.language));
 
-    const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${env.openaiApiKey}` },
-      body: form,
-      signal: AbortSignal.timeout(20000),
-    });
-    const data = (await resp.json()) as any;
-    if (!resp.ok) {
-      res.status(502).json({ error: data?.error?.message || `Whisper HTTP ${resp.status}` });
+    if (env.openaiApiKey) {
+      const buf = Buffer.from(cleanB64, 'base64');
+      const ext = mime.includes('mp4') ? 'mp4' : mime.includes('wav') ? 'wav' : 'webm';
+      const form = new FormData();
+      form.append('file', new Blob([buf], { type: mime }), `voice.${ext}`);
+      form.append('model', 'whisper-1');
+      if (req.body?.language) form.append('language', String(req.body.language));
+
+      const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.openaiApiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(20000),
+      });
+      const data = (await resp.json()) as any;
+      if (resp.ok) {
+        res.json({ ok: true, provider: 'whisper-1', text: String(data?.text || '') });
+        return;
+      }
+      if (!env.geminiApiKey) {
+        res.status(502).json({ error: data?.error?.message || `Whisper HTTP ${resp.status}` });
+        return;
+      }
+    }
+
+    // Gemini multimodal audio transcription fallback
+    const gemResp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: 'Transcribe the spoken audio accurately in Hindi/English/Hinglish (Roman script for Hindi words). Return ONLY the transcript text, nothing else. If silence or noise, return empty string.' },
+              { inlineData: { mimeType: mime.split(';')[0], data: cleanB64 } },
+            ],
+          }],
+        }),
+        signal: AbortSignal.timeout(20000),
+      }
+    );
+    const gemData = (await gemResp.json()) as any;
+    if (!gemResp.ok) {
+      res.status(502).json({ error: gemData?.error?.message || `Gemini STT HTTP ${gemResp.status}` });
       return;
     }
-    res.json({ ok: true, provider: 'whisper-1', text: String(data?.text || '') });
+    const text = String(gemData?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+    res.json({ ok: true, provider: 'gemini-stt', text });
   } catch (e: any) {
-    res.status(502).json({ error: e?.message || 'Whisper transcription failed.' });
+    res.status(502).json({ error: e?.message || 'Speech transcription failed.' });
   }
 });

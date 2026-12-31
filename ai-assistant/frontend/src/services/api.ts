@@ -304,6 +304,8 @@ export const api = {
     json<{ ok: boolean; task: any }>('/api/jarvis/devices/handoff', opts('POST', { targetPlatform, prompt })),
   jarvisReportDeviceLocation: (payload: { deviceId: string; deviceName: string; lat: number; lng: number; accuracy?: number; batteryPct?: number; charging?: boolean }) =>
     json<{ ok: boolean; lostMode: boolean }>('/api/jarvis/devices/location', opts('POST', payload)),
+  voiceTranscribe: (audioBase64: string, mimeType = 'audio/webm', language = 'hi') =>
+    json<{ ok: boolean; provider: string; text: string }>('/api/voice/transcribe', opts('POST', { audioBase64, mimeType, language })),
 };
 
 export interface AudioStreamResult {
