@@ -1469,8 +1469,9 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
 
     const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
     for (const prev of recentRuns) {
-      // Never feed old tool-execution "Done!" replies into non-desktop agents so LLM cannot mimic/hallucinate them
+      // Never feed old tool-execution "Done!" replies or previously hallucinated Rahul/Priya updates into LLM history
       if (hired.id !== 'desktop' && /^Done!\s+(Connected WhatsApp|WhatsApp Desktop)/i.test(prev.result)) continue;
+      if (/\bRahul\b/i.test(prev.result) && /\bPriya\b/i.test(prev.result)) continue;
       messages.push({ role: 'user', content: prev.prompt.slice(0, 400) });
       messages.push({ role: 'assistant', content: prev.result.slice(0, 500) });
     }
