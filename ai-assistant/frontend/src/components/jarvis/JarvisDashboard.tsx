@@ -85,6 +85,8 @@ export default function JarvisDashboard({
   const [waPending, setWaPending] = useState(0);
   const [urgentAlerts, setUrgentAlerts] = useState<Array<{ id: string; sender_name: string; sender_phone: string; message: string; created_at: string }>>([]);
   const [dueReminders, setDueReminders] = useState<Array<{ id: string; message: string; contact_name: string; phone: string; due_at_ms: number }>>([]);
+  const [activeTimers, setActiveTimers] = useState<Array<{ id: string; message: string; due_at_ms: number }>>([]);
+  const [timerNow, setTimerNow] = useState(() => Date.now());
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -124,6 +126,7 @@ export default function JarvisDashboard({
   const chatRef = useRef<ChatEntry[]>([]);
   const announcedUrgentRef = useRef<Set<string>>(new Set());
   const announcedReminderRef = useRef<Set<string>>(new Set());
+  const sharedAudioCtxRef = useRef<AudioContext | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => { contRef.current = continuousVoice; }, [continuousVoice]);
@@ -220,7 +223,11 @@ export default function JarvisDashboard({
       }
       const AC = window.AudioContext || (window as any).webkitAudioContext;
       if (!AC) return;
-      const ctx = new AC();
+      const ctx = sharedAudioCtxRef.current && sharedAudioCtxRef.current.state !== 'closed'
+        ? sharedAudioCtxRef.current
+        : new AC();
+      sharedAudioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') void ctx.resume();
       const times = [0, 0.28, 0.56, 0.9, 1.18, 1.46];
       times.forEach((offset) => {
         const osc = ctx.createOscillator();
@@ -228,14 +235,13 @@ export default function JarvisDashboard({
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(932, ctx.currentTime + offset);
         osc.frequency.setValueAtTime(1244, ctx.currentTime + offset + 0.11);
-        gain.gain.setValueAtTime(0.32, ctx.currentTime + offset);
+        gain.gain.setValueAtTime(0.35, ctx.currentTime + offset);
         gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + offset + 0.24);
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start(ctx.currentTime + offset);
         osc.stop(ctx.currentTime + offset + 0.25);
       });
-      setTimeout(() => ctx.close().catch(() => {}), 2200);
     } catch {
       // ignore audio context restrictions
     }
@@ -279,6 +285,8 @@ export default function JarvisDashboard({
       } catch { localList = []; }
 
       const combined = [...serverList, ...localList];
+      const upcoming = combined.filter((r) => r.due_at_ms > now + 1500);
+      setActiveTimers(upcoming.map((r) => ({ id: r.id, message: r.message, due_at_ms: r.due_at_ms })));
       const due = combined.filter((r) => r.due_at_ms <= now + 1500);
       setDueReminders(due);
       for (const rem of due) {
@@ -338,10 +346,21 @@ export default function JarvisDashboard({
     };
     void reportMobileGps();
     const gpsTimer = setInterval(() => { void reportMobileGps(); }, 60000);
+    const tickTimer = setInterval(() => {
+      const now = Date.now();
+      setTimerNow(now);
+      setActiveTimers((prev) => {
+        if (prev.some((t) => t.due_at_ms <= now + 1500)) {
+          void checkDueReminders();
+        }
+        return prev;
+      });
+    }, 1000);
     return () => {
       clearInterval(timer);
       clearInterval(urgentTimer);
       clearInterval(gpsTimer);
+      clearInterval(tickTimer);
       stopAllLocal();
     };
   }, []);
@@ -453,7 +472,10 @@ export default function JarvisDashboard({
     try {
       const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
       if (AC) {
-        const ctx = new AC();
+        const ctx = sharedAudioCtxRef.current && sharedAudioCtxRef.current.state !== 'closed'
+          ? sharedAudioCtxRef.current
+          : new AC();
+        sharedAudioCtxRef.current = ctx;
         if (ctx.state === 'suspended') void ctx.resume();
       }
       if (!audioRef.current) {
@@ -706,6 +728,7 @@ export default function JarvisDashboard({
         }
       } else if ((action as any)?.type === 'schedule_reminder' && (action as any)?.reminder?.id) {
         const rem = (action as any).reminder;
+        setActiveTimers((prev) => [...prev.filter((x) => x.id !== rem.id), { id: rem.id, message: rem.message, due_at_ms: Number(rem.due_at_ms) }]);
         const ms = Math.max(1000, Number(rem.due_at_ms) - Date.now());
         setTimeout(() => {
           if (!announcedReminderRef.current.has(rem.id)) {
@@ -727,6 +750,7 @@ export default function JarvisDashboard({
           const secs = /^(sec|secs|second|seconds)$/.test(u) ? Math.max(5, Math.round(n)) : /^(hr|hrs|hour|hours|ghanta|ghante)$/.test(u) ? Math.round(n * 3600) : Math.round(n * 60);
           const localId = `lrem_${Date.now()}`;
           const localRem = { id: localId, message: text, contact_name: '', phone: '', due_at_ms: Date.now() + secs * 1000 };
+          setActiveTimers((prev) => [...prev, { id: localId, message: text, due_at_ms: localRem.due_at_ms }]);
           try {
             const raw = localStorage.getItem('jarvis_local_reminders_v1');
             const arr = raw ? JSON.parse(raw) : [];
@@ -970,16 +994,17 @@ export default function JarvisDashboard({
   const stateLabel = phase === 'standby' ? 'ONLINE' : phase === 'processing' ? 'THINKING' : phase.toUpperCase();
 
   return (
-    <div
-      className="flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full overflow-hidden bg-[#06090f] text-slate-100"
-      style={{
-        backgroundImage:
-          'radial-gradient(ellipse 60% 42% at 68% -12%, rgba(34,211,238,0.13), transparent), radial-gradient(ellipse 48% 35% at 10% 108%, rgba(99,102,241,0.10), transparent), linear-gradient(rgba(148,163,184,0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.025) 1px, transparent 1px)',
-        backgroundSize: '100% 100%, 100% 100%, 56px 56px, 56px 56px',
-      }}
-    >
+    <div className="relative flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full overflow-hidden bg-[#050811] text-slate-100">
+      {/* Continuous Animated Liquid Glass Background Layer (Mobile + Desktop/Laptop) */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+        <div className="jarvis-grid-bg absolute inset-0 opacity-70" />
+        <div className="jarvis-orb-1 absolute -top-24 -left-20 w-72 h-72 sm:w-96 sm:h-96 rounded-full bg-cyan-500/20 blur-[90px]" />
+        <div className="jarvis-orb-2 absolute top-1/3 -right-24 w-80 h-80 sm:w-[28rem] sm:h-[28rem] rounded-full bg-indigo-500/20 blur-[110px]" />
+        <div className="jarvis-orb-3 absolute -bottom-24 left-1/4 w-72 h-72 sm:w-96 sm:h-96 rounded-full bg-emerald-500/15 blur-[100px]" />
+      </div>
+
       {/* Unified Liquid Glass Navigation & Telemetry Strip (100% responsive on mobile & desktop) */}
-      <div className="liquid-glass-bar shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 px-2.5 sm:px-4 md:px-5 border-b border-white/[0.12]">
+      <div className="liquid-glass-bar relative z-20 shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 px-2.5 sm:px-4 md:px-5 border-b border-white/[0.12]">
         <div className="w-full sm:w-auto flex items-center gap-1 overflow-x-auto min-w-0">
           {tabs.map((t) => (
             <button
@@ -1095,6 +1120,23 @@ export default function JarvisDashboard({
         </div>
       )}
 
+      {activeTimers.length > 0 && (
+        <div className="relative z-20 mx-3 sm:mx-5 mt-2 flex flex-wrap gap-2">
+          {activeTimers.map((t) => {
+            const remSec = Math.max(0, Math.ceil((t.due_at_ms - timerNow) / 1000));
+            const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+            const ss = String(remSec % 60).padStart(2, '0');
+            return (
+              <div key={t.id} className="liquid-glass-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-mono text-cyan-200 border-cyan-400/40">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+                <span>⏱️ {mm}:{ss}</span>
+                <span className="text-slate-300 truncate max-w-[180px]">{t.message}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {dueReminders.length > 0 && (
         <div className="mx-3 sm:mx-5 mt-3 space-y-2">
           {dueReminders.map((rem) => (
@@ -1149,7 +1191,7 @@ export default function JarvisDashboard({
 
       {/* ==================== COMMAND CENTER ==================== */}
       {tab === 'command' && (
-        <div className="flex-1 min-h-0 h-full min-w-0 w-full grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+        <div className="relative z-10 flex-1 min-h-0 h-full min-w-0 w-full grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Main Column: Fixed Premium Hero at top + Instagram-style scrollable Chat + Fixed Composer at bottom */}
           <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0 h-full min-w-0 w-full overflow-hidden">
             {/* Fixed Liquid Glass Hero Orb & Quick Actions Card */}
