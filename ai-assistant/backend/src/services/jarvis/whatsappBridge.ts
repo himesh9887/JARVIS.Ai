@@ -264,8 +264,8 @@ export function detectSenderRelationship(senderName: string, incomingText: strin
   if (/\b(sir|mam|ma'am|madam|boss|teacher|prof|dr)\b/i.test(senderName) || /\b(sir|ma'am|madam)\b/i.test(msg) || /सर|मैम|मैडम/.test(senderName)) {
     return 'FORMAL_RESPECT: Reply politely using ONLY "Sir" or "Ma\'am" + "ji" / "aap" (do not use their first name). NEVER use "bhai" or "tu".';
   }
-  if (/\b(sister|behan|behen|chhoti|choti)\b/i.test(senderName) || /सिस्टर|बहन/.test(senderName) || /\b(bhaiya|bhaiyaa|bhaiyaji)\b/i.test(msg) || /भैया/.test(incomingText)) {
-    return 'SISTER_OR_GIRL_CALLING_BHAIYA: She calls you Bhaiya (e.g. Sister Ji). Reply warmly like an affectionate elder brother ("Haan behna", "Bolo", light friendly mazaak allowed). NEVER call her "bhai" or "Sir".';
+  if (/\b(sister|behan|behen|chhoti|choti)\b/i.test(senderName) || /priyanshi/i.test(senderName) || /सिस्टर|बहन|प्रियांशी/.test(senderName) || /\b(bhaiya|bhaiyaa|bhaiyaji)\b/i.test(msg) || /भैया/.test(incomingText)) {
+    return 'SISTER_OR_GIRL_CALLING_BHAIYA: Contact is Sister Ji (Priyanshi Tiwari). ALWAYS talk to her with warmth and full respect as "Sister Ji" using "aap" / "ji" (NEVER use "tu" or "bhai" or "Sir" for her). She sometimes jokes/does masti and sometimes has work — match her light friendly masti politely when she jokes, and help respectfully + note it down when she has work.';
   }
   if (/\b(bhaiya|bhaiyaa|bhaiyaji|bhaisahab)(?:\s*ji)?\b/i.test(senderName) || /भैया/.test(senderName)) {
     return 'ELDER_BROTHER_BHAIYA: STRICTLY address him ONLY as "Bhaiya" (e.g., "Haan Bhaiya, batayein kya kaam hai?"). NEVER use his personal/first name, NEVER use "tu", and always use "aap" / "ji".';
@@ -298,6 +298,9 @@ export function buildInstantFallbackReply(
     if (rel.startsWith('GF_BHABHI')) {
       return `Haanji Bhabhi ji! Sir abhi thoda busy hain (${busyNote}). Maine aapka message note kar liya hai, free hote hi Sir aapse baat karenge!`;
     }
+    if (rel.startsWith('SISTER_OR_GIRL_CALLING_BHAIYA')) {
+      return `Namaste Sister Ji! ${ownerName} abhi thoda busy hain (${busyNote}). Maine aapka message note kar liya hai, free hote hi aapse baat karenge.`;
+    }
     if (isElderOrFormal) {
       return `Namaste ji! ${ownerName} abhi thoda busy hain (${busyNote}). Maine aapka message note kar liya hai, free hote hi wo aapse baat karenge.`;
     }
@@ -318,7 +321,7 @@ export function buildInstantFallbackReply(
       return 'Arey, bilkul chinta mat kijiye ji — sab theek ho jayega. Batayein kya hua hai, main sun raha hoon.';
     }
     if (rel.startsWith('SISTER_OR_GIRL_CALLING_BHAIYA')) {
-      return 'Arey behna, kya hua? Bilkul tension mat le, main hoon na — bata kya baat hai!';
+      return 'Arey Sister Ji, kya hua? Bilkul chinta mat kijiye, main hoon na — batayein kya baat hai!';
     }
     return 'Arey yaar, kya hua? Tension mat le bhai, main hoon na — khul ke bata kya baat hai.';
   }
@@ -335,7 +338,7 @@ export function buildInstantFallbackReply(
       return 'Haha, bilkul sahi kaha ji aapne! Aur batayein kaise hain aap?';
     }
     if (rel.startsWith('SISTER_OR_GIRL_CALLING_BHAIYA')) {
-      return 'Haha bahut tez ho rahi hai tu behna! Chal bata ab kya kaam yaad aaya?';
+      return 'Haha bilkul sahi kaha aapne Sister Ji! Aur batayein aaj kya masti ya kaam chal raha hai?';
     }
     return 'Haha sahi pakde bhai! Full comedy mood mein hai aaj — bata aur kya chal raha hai?';
   }
@@ -351,7 +354,7 @@ export function buildInstantFallbackReply(
       return 'Hello! Batayein, kaise madad kar sakta hoon?';
     }
     if (rel.startsWith('SISTER_OR_GIRL_CALLING_BHAIYA')) {
-      return 'Haan behna, bolo! Sab badhiya, kya kaam tha?';
+      return 'Haanji Sister Ji, namaste! Sab badhiya, batayein kya kaam tha?';
     }
     if (rel.startsWith('FRIEND_BHAI')) {
       return 'Haan bhai, bolo! Kya haal hai, kya kaam tha?';
@@ -361,6 +364,9 @@ export function buildInstantFallbackReply(
 
   if (rel.startsWith('GF_BHABHI')) {
     return 'Haanji Bhabhi ji, aapka message mil gaya hai! Main Sir ko bata dunga, bataiye aur kya madad karun?';
+  }
+  if (rel.startsWith('SISTER_OR_GIRL_CALLING_BHAIYA')) {
+    return 'Haanji Sister Ji, aapka message mil gaya hai! Batayein kya kaam hai, main Sir ko bhi bata dunga.';
   }
   if (isElderOrFormal) {
     return 'Haanji, aapka message mil gaya hai. Batayein iske baare mein kya karna hai?';
