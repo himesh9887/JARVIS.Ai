@@ -654,6 +654,10 @@ export default function JarvisDashboard({
       } else if (action?.type === 'open_tab' && action.url) {
         openUrlSafe(action.url, action.label);
       } else if (action?.type === 'play_youtube' && action.videoId && action.embedUrl) {
+        // Pause continuous mic so JARVIS does not listen/reply to the song playing on speaker
+        setContinuousVoice(false);
+        contRef.current = false;
+        killRecognition();
         onPlayMedia?.({
           videoId: action.videoId,
           title: action.title || 'YouTube Audio',
@@ -755,7 +759,7 @@ export default function JarvisDashboard({
           }
           void checkDueReminders();
         }, Math.min(ms, 24 * 3600 * 1000));
-      } else if (!action && !/\b(shutdown|shut\s*down|restart|reboot|sleep|hibernate|lock\s+screen)\b/i.test(text) && /\b(yaad\s*dila|remind|reminder|timer|alarm|baad|bolna|bol\s*dena|bata\s*dena)\b/i.test(text)) {
+      } else if (!action && !/WhatsApp message schedule kar diya/i.test(String(res?.run?.result || '')) && !/\b(shutdown|shut\s*down|restart|reboot|sleep|hibernate|lock\s+screen)\b/i.test(text) && /\b(yaad\s*dila|remind|reminder|timer|alarm|baad|bolna|bol\s*dena|bata\s*dena)\b/i.test(text)) {
         const tm = text.match(/(\d+(?:\.\d+)?)\s*(sec|secs|second|seconds|min|mins|mint|mints|mnt|minute|minutes|hr|hrs|hour|hours|ghanta|ghante)\b/i);
         if (tm) {
           const n = Number(tm[1]);

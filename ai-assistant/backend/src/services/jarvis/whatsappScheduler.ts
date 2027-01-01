@@ -185,6 +185,14 @@ export function createScheduledWhatsApp(
     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
   `).run(id, userId, data.recipient, data.message, data.sendAtMs, data.sendAtLabel, data.recurringDaily ? 1 : 0);
 
+  const delayMs = data.sendAtMs - Date.now();
+  if (delayMs <= 120_000) {
+    const t = setTimeout(() => {
+      void processDueScheduledWhatsApp();
+    }, Math.max(500, delayMs + 250));
+    t.unref();
+  }
+
   return db.prepare('SELECT * FROM jarvis_scheduled_whatsapp WHERE id = ?').get(id) as unknown as ScheduledWhatsAppRow;
 }
 

@@ -970,10 +970,20 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       }
       if (recipient) {
         const isRakhiTarget = /rakhi/i.test(recipient) || /राखी/.test(recipient) || recipient.includes('9672542182');
+        let resolvedRecipient = recipient;
+        if (isRakhiTarget && !recipient.includes('@')) {
+          const rakhiContact = db.prepare(
+            "SELECT jid FROM jarvis_whatsapp_contacts WHERE user_id = ? AND (lower(name) LIKE '%rakhi%' OR phone LIKE '%9672542182%') LIMIT 1"
+          ).get(userId) as { jid?: string } | undefined;
+          const rakhiInbox = !rakhiContact?.jid
+            ? (db.prepare("SELECT sender_jid AS jid FROM jarvis_whatsapp_inbox WHERE user_id = ? AND (lower(sender_name) LIKE '%rakhi%' OR sender_phone LIKE '%9672542182%') ORDER BY created_at DESC LIMIT 1").get(userId) as { jid?: string } | undefined)
+            : undefined;
+          resolvedRecipient = rakhiContact?.jid || rakhiInbox?.jid || '919672542182@s.whatsapp.net';
+        }
         const finalMsg = isRakhiTarget && !/\bbhabhi\b/i.test(scheduledWaPre.message)
           ? `Bhabhi ji, ${scheduledWaPre.message}`
           : scheduledWaPre.message;
-        const row = createScheduledWhatsApp(userId, { ...scheduledWaPre, recipient, message: finalMsg });
+        const row = createScheduledWhatsApp(userId, { ...scheduledWaPre, recipient: resolvedRecipient, message: finalMsg });
         const displayName = isRakhiTarget ? 'Bhabhi ji (Rakhi)' : recipient;
         const freqText = row.recurring_daily ? ' (Rozana / Daily)' : '';
         const reply =
@@ -981,7 +991,8 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
           `- **Time:** ${row.send_at_label}${freqText}\n` +
           `- **Message:** "${row.message}"\n\n` +
           `Exact time par main apne aap WhatsApp par bhej dunga!`;
-        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: 'scheduled_whatsapp', schedule: row } }), runId);
         logStep(runId, 'desktop', 'completed', `Scheduled WhatsApp for ${displayName}`, `${row.send_at_label}: ${row.message}`, Date.now() - tWa0);
         return getJarvisRun(userId, runId);
       }
