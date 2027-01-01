@@ -9,6 +9,13 @@ import { api, previewVoice, synthesizeTts } from '../../services/api';
 import { speakWithBrowserVoice, type VoiceGenderFilter } from '../../utils/browserVoice';
 import { toHinglish } from '../../utils/hinglish';
 import { setMobileTorch, startNativeBackgroundVoice, stopNativeBackgroundVoice } from '../../utils/nativeBridge';
+import {
+  beginWelcomeAttempt,
+  buildWelcomeGreeting,
+  completeWelcomeAttempt,
+  detectMicPermissionState,
+  hasWelcomeSpokenThisSession,
+} from '../../services/jarvisWelcome';
 import MarkdownBlock from '../MarkdownBlock';
 import JarvisVisualizer from './JarvisVisualizer';
 import JarvisSystemPanel from './JarvisSystemPanel';
@@ -117,6 +124,8 @@ export default function JarvisDashboard({
   const [playbackPaused, setPlaybackPaused] = useState(false);
   const [voiceStatusMsg, setVoiceStatusMsg] = useState('');
   const [wakeWord, setWakeWord] = useState('Hey Jarvis');
+  const [welcomeStage, setWelcomeStage] = useState<'idle' | 'initializing' | 'speaking' | 'autoplay_blocked' | 'listening' | 'ready'>('idle');
+  const [welcomeBannerText, setWelcomeBannerText] = useState('');
 
   const recRef = useRef<any>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -173,7 +182,7 @@ export default function JarvisDashboard({
   }
 
   async function loadAll() {
-    const [st, se, ag, ru, met, mem, vList] = await Promise.all([
+    const [st, se, ag, ru, met, mem, vList, waSt, remSt, micPerm] = await Promise.all([
       api.jarvisStatus().catch(() => null),
       api.jarvisSettings().catch(() => null),
       api.jarvisAgents().catch(() => ({ agents: [] })),
@@ -181,41 +190,73 @@ export default function JarvisDashboard({
       api.jarvisMetrics().catch(() => null),
       api.memories().catch(() => ({ memories: [] })),
       api.voiceVoices().catch(() => ({ voices: [] })),
+      api.jarvisWhatsappStatus().catch(() => null),
+      api.jarvisReminders().catch(() => null),
+      detectMicPermissionState(),
     ]);
     setStatus(st);
     if (met?.metrics) setMetrics(met.metrics);
     setMemoryCount(mem.memories?.length || 0);
     setVoices(vList.voices || []);
+    const resolvedVoiceId = se?.settings?.voice_id || vList.voices?.[0]?.voice_id || 'hi-IN-SwaraNeural';
+    const resolvedModelId = se?.settings?.voice_model_id === 'eleven_multilingual_v2' ? 'eleven_multilingual_v2' : 'eleven_flash_v2_5';
+    const resolvedSpeed = se?.settings?.voice_speed || 1.0;
+    const resolvedStability = se?.settings?.voice_stability ?? 0.55;
+    const resolvedVolume = se?.settings?.voice_volume ?? 1.0;
     if (se?.settings) {
       setSettings(se.settings);
       setLang(se.settings.language || 'hinglish');
       setResponseStyle(se.settings.response_style || 'balanced');
       setContinuousVoice(Boolean(se.settings.continuous_voice));
-      setVoiceId(se.settings.voice_id || (vList.voices?.[0]?.voice_id) || 'hi-IN-SwaraNeural');
-      setVoiceModelId(se.settings.voice_model_id === 'eleven_multilingual_v2' ? 'eleven_multilingual_v2' : 'eleven_flash_v2_5');
-      setVoiceSpeed(se.settings.voice_speed || 1.0);
-      setVoiceStability(se.settings.voice_stability ?? 0.55);
-      setVoiceVolume(se.settings.voice_volume ?? 1.0);
+      setVoiceId(resolvedVoiceId);
+      setVoiceModelId(resolvedModelId);
+      setVoiceSpeed(resolvedSpeed);
+      setVoiceStability(resolvedStability);
+      setVoiceVolume(resolvedVolume);
       setWakeWord(se.settings.wake_word || 'Hey Jarvis');
     }
     setAgents(ag.agents || []);
     const fetchedRuns: JarvisRun[] = ru.runs || [];
     setRuns(fetchedRuns);
+    const pendingWa = Number(waSt?.pendingCount || 0);
+    const pendingRem = Array.isArray(remSt?.reminders) ? remSt.reminders.length : 0;
+    const greeting = buildWelcomeGreeting({
+      status: st,
+      micPermission: micPerm,
+      pendingWhatsApp: pendingWa,
+      pendingReminders: pendingRem,
+    });
+    setWelcomeBannerText(greeting.text);
     // Restore recent completed JARVIS conversation on initial load so nothing vanishes on refresh
     setChat((prev) => {
-      if (prev.length > 1) return prev;
+      const updatedPrev = prev.map((entry) =>
+        entry.id === 'welcome' ? { ...entry, content: greeting.text } : entry
+      );
+      if (updatedPrev.length > 1) return updatedPrev;
       const recent = fetchedRuns
         .filter((r) => r.status === 'completed' && r.result)
         .slice(0, 15)
         .reverse();
-      if (recent.length === 0) return prev;
+      if (recent.length === 0) return updatedPrev;
       const restored: ChatEntry[] = [];
       for (const r of recent) {
         restored.push({ id: `u_${r.id}`, role: 'user', content: r.prompt, at: r.started_at?.slice(11, 16) || '' });
         restored.push({ id: r.id, role: 'assistant', content: r.result, at: r.ended_at?.slice(11, 16) || '', run: r });
       }
-      return [...prev, ...restored];
+      return [...updatedPrev, ...restored];
     });
+    if (!hasWelcomeSpokenThisSession()) {
+      void triggerWelcomeSpeech(greeting.text, {
+        vId: resolvedVoiceId,
+        mId: resolvedModelId,
+        speed: resolvedSpeed,
+        stability: resolvedStability,
+        volume: resolvedVolume,
+        micPerm,
+      });
+    } else {
+      setWelcomeStage('ready');
+    }
   }
 
   function playUrgentChime() {
@@ -507,6 +548,90 @@ export default function JarvisDashboard({
         window.speechSynthesis.pause();
         setPlaybackPaused(true);
       }
+    }
+  }
+
+  async function triggerWelcomeSpeech(
+    text: string,
+    opts?: {
+      vId?: string;
+      mId?: 'eleven_multilingual_v2' | 'eleven_flash_v2_5';
+      speed?: number;
+      stability?: number;
+      volume?: number;
+      micPerm?: string;
+      fromUserTap?: boolean;
+    }
+  ) {
+    if (!opts?.fromUserTap && !beginWelcomeAttempt()) {
+      setWelcomeStage('ready');
+      return;
+    }
+    setWelcomeStage('speaking');
+    setPhase('speaking');
+    stopPlayback();
+
+    const finishWelcome = () => {
+      completeWelcomeAttempt(true);
+      if (opts?.micPerm !== 'denied') {
+        setWelcomeStage('listening');
+        startListening();
+        setTimeout(() => setWelcomeStage((s) => (s === 'listening' ? 'ready' : s)), 6000);
+      } else {
+        setWelcomeStage('ready');
+        setPhase('standby');
+      }
+    };
+
+    try {
+      const r = await synthesizeTts({
+        text,
+        voiceId: opts?.vId || voiceId || 'hi-IN-SwaraNeural',
+        modelId: opts?.mId || voiceModelId || 'eleven_flash_v2_5',
+        stability: opts?.stability ?? voiceStability,
+        speed: Math.min(opts?.speed ?? voiceSpeed, 1.0),
+      });
+      const url = URL.createObjectURL(r.blob);
+      urlRef.current = url;
+      const el = audioRef.current || new Audio();
+      audioRef.current = el;
+      el.volume = opts?.volume ?? voiceVolume;
+      el.src = url;
+      el.onended = () => {
+        URL.revokeObjectURL(url);
+        urlRef.current = null;
+        finishWelcome();
+      };
+      el.onerror = () => finishWelcome();
+      try {
+        await el.play();
+      } catch (playErr: any) {
+        URL.revokeObjectURL(url);
+        urlRef.current = null;
+        if (playErr?.name === 'NotAllowedError' || /notallowed|interact|gesture/i.test(String(playErr?.message || ''))) {
+          completeWelcomeAttempt(false);
+          setWelcomeStage('autoplay_blocked');
+          setPhase('standby');
+          return;
+        }
+        throw playErr;
+      }
+    } catch {
+      if (!opts?.fromUserTap) {
+        // Browser autoplay policy blocks ungestured speechSynthesis too; offer Tap to Start Voice
+        completeWelcomeAttempt(false);
+        setWelcomeStage('autoplay_blocked');
+        setPhase('standby');
+        return;
+      }
+      speakWithBrowserVoice({
+        text,
+        lang: 'hi',
+        rate: Math.min(opts?.speed ?? voiceSpeed, 1.0),
+        volume: opts?.volume ?? voiceVolume,
+        onEnd: finishWelcome,
+        onError: finishWelcome,
+      });
     }
   }
 
@@ -1420,6 +1545,47 @@ export default function JarvisDashboard({
                       <p className="relative text-[11px] sm:text-[13px] text-slate-200/90 line-clamp-2">
                         Your Liquid Glass AI co-pilot — WhatsApp, Calls, Songs, Screen Watch aur Laptop/Mobile control ek jagah.
                       </p>
+                      {(welcomeStage === 'speaking' || welcomeStage === 'autoplay_blocked' || welcomeStage === 'listening') && (
+                        <div className="relative mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-cyan-400/25 bg-cyan-500/[0.08] px-2.5 py-1.5 text-[11px] text-cyan-100">
+                          {welcomeStage === 'speaking' && (
+                            <>
+                              <span className="inline-flex items-center gap-[2px] h-3" aria-hidden="true">
+                                {[0, 0.12, 0.24, 0.36, 0.18].map((d, i) => (
+                                  <span
+                                    key={i}
+                                    style={{ animation: `jarvis-wave-bar 0.55s ease-in-out ${d}s infinite` }}
+                                    className="w-[2px] h-full rounded-full bg-cyan-300"
+                                  />
+                                ))}
+                              </span>
+                              <span className="font-medium text-cyan-200">JARVIS Speaking:</span>
+                              <span className="text-slate-200/90 line-clamp-1 flex-1">{welcomeBannerText}</span>
+                            </>
+                          )}
+                          {welcomeStage === 'listening' && (
+                            <>
+                              <Mic className="w-3.5 h-3.5 text-emerald-300 animate-pulse shrink-0" />
+                              <span className="font-medium text-emerald-200">Listening for your instruction...</span>
+                            </>
+                          )}
+                          {welcomeStage === 'autoplay_blocked' && (
+                            <>
+                              <Volume2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                              <span className="text-slate-200 flex-1 line-clamp-1">{welcomeBannerText}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  unlockMobileAudio();
+                                  void triggerWelcomeSpeech(welcomeBannerText, { fromUserTap: true });
+                                }}
+                                className="shrink-0 px-2.5 py-1 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-[11px] hover:bg-cyan-300 transition"
+                              >
+                                Tap to Start Voice
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
