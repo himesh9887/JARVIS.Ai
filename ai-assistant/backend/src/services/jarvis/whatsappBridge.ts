@@ -168,14 +168,28 @@ function getOrCreateSession(userId: string): UserWaSession {
   return s;
 }
 
+function unwrapWaMessage(rawMsg: any): any {
+  let m = rawMsg;
+  for (let i = 0; i < 4 && m; i++) {
+    if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
+    else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
+    else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
+    else if (m.documentWithCaptionMessage?.message) m = m.documentWithCaptionMessage.message;
+    else if (m.editedMessage?.message) m = m.editedMessage.message;
+    else break;
+  }
+  return m;
+}
+
 function extractMessageDetails(msg: any): { text: string; isStatusReply: boolean; statusContext: string } {
-  const m = msg?.message;
+  const m = unwrapWaMessage(msg?.message);
   if (!m) return { text: '', isStatusReply: false, statusContext: '' };
   const text = (
     m.conversation ||
     m.extendedTextMessage?.text ||
     m.imageMessage?.caption ||
     m.videoMessage?.caption ||
+    m.documentMessage?.caption ||
     m.buttonsResponseMessage?.selectedDisplayText ||
     m.listResponseMessage?.title ||
     ''
@@ -588,13 +602,21 @@ export async function connectWhatsApp(
   });
 
   sock.ev.on('messages.upsert', async (evt: any) => {
-    if (evt?.type !== 'notify') return;
+    const isNotify = evt?.type === 'notify';
+    const isRecentAppend = evt?.type === 'append';
+    if (!isNotify && !isRecentAppend) return;
+    const nowSec = Math.floor(Date.now() / 1000);
     const db = getDb();
     for (const msg of evt.messages || []) {
-      const jid = String(msg?.key?.remoteJid || '');
-      const altJid = String(msg?.key?.remoteJidAlt || '');
-      if (!jid || msg?.key?.fromMe) continue;
-      if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
+      try {
+        if (isRecentAppend) {
+          const ts = Number(msg?.messageTimestamp || 0);
+          if (!ts || nowSec - ts > 90) continue;
+        }
+        const jid = String(msg?.key?.remoteJid || '');
+        const altJid = String(msg?.key?.remoteJidAlt || '');
+        if (!jid || msg?.key?.fromMe) continue;
+        if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
 
       // STRICT: Never auto-reply to Archived ("अचीवर्स") or Locked ("चैट लॉक") chats (check both JID & LID alias + phone)!
       const phoneKey = jid.split('@')[0];
@@ -697,7 +719,9 @@ export async function connectWhatsApp(
           try {
             await session.sock.sendMessage(jid, { text: suggestedReply });
           } catch (primaryErr) {
-            if (senderPhone && !jid.endsWith('@s.whatsapp.net')) {
+            if (altJid && altJid !== jid) {
+              await session.sock.sendMessage(altJid, { text: suggestedReply });
+            } else if (senderPhone && !jid.endsWith('@s.whatsapp.net')) {
               await session.sock.sendMessage(`${senderPhone}@s.whatsapp.net`, { text: suggestedReply });
             } else {
               throw primaryErr;
@@ -731,6 +755,9 @@ export async function connectWhatsApp(
           INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, status)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval')
         `).run(id, userId, waMsgId, jid, senderName, senderPhone, text, suggestedReply);
+      }
+      } catch (msgErr) {
+        console.error('[WA messages.upsert error]', msgErr);
       }
     }
   });
