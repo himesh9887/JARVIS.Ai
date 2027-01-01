@@ -404,6 +404,7 @@ export async function connectWhatsApp(
       browser: Browsers.ubuntu('Chrome'),
       markOnlineOnConnect: false,
       syncFullHistory: false,
+      shouldSyncHistoryMessage: () => false,
       keepAliveIntervalMs: 20000,
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
@@ -412,8 +413,10 @@ export async function connectWhatsApp(
     session.sock = sock;
 
     sock.ev.on('creds.update', async () => {
-      await saveCreds();
-      persistCredsBackup(userId, authDir);
+      try {
+        await saveCreds();
+        persistCredsBackup(userId, authDir);
+      } catch { /* ignore transient fs/db error */ }
     });
 
   const saveContacts = (list: any[]) => {
@@ -475,23 +478,25 @@ export async function connectWhatsApp(
     }
   };
   sock.ev.on('messaging-history.set', (data: any) => {
-    trackChatFlags(data?.chats || []);
-    const db = getDb();
-    const ins = db.prepare(`
-      INSERT INTO jarvis_whatsapp_contacts (user_id, jid, name, phone, updated_at)
-      VALUES (?, ?, ?, ?, datetime('now'))
-      ON CONFLICT(user_id, jid) DO UPDATE SET name = COALESCE(NULLIF(excluded.name, ''), name), updated_at = datetime('now')
-    `);
-    for (const c of data?.contacts || []) {
-      const rawName = String(c?.name || c?.notify || '').trim();
-      if (rawName && c?.id) {
-        session.contacts.set(rawName.toLowerCase(), c.id);
-        ins.run(userId, String(c.id), rawName, String(c.id).split('@')[0]);
+    try {
+      trackChatFlags((data?.chats || []).slice(0, 300));
+      const db = getDb();
+      const ins = db.prepare(`
+        INSERT INTO jarvis_whatsapp_contacts (user_id, jid, name, phone, updated_at)
+        VALUES (?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(user_id, jid) DO UPDATE SET name = COALESCE(NULLIF(excluded.name, ''), name), updated_at = datetime('now')
+      `);
+      for (const c of (data?.contacts || []).slice(0, 500)) {
+        const rawName = String(c?.name || c?.notify || '').trim();
+        if (rawName && c?.id) {
+          session.contacts.set(rawName.toLowerCase(), c.id);
+          ins.run(userId, String(c.id), rawName, String(c.id).split('@')[0]);
+        }
       }
-    }
+    } catch { /* ignore history sync error */ }
   });
-  sock.ev.on('chats.upsert', (chats: any[]) => trackChatFlags(chats || []));
-  sock.ev.on('chats.update', (chats: any[]) => trackChatFlags(chats || []));
+  sock.ev.on('chats.upsert', (chats: any[]) => { try { trackChatFlags(chats || []); } catch { /* ignore */ } });
+  sock.ev.on('chats.update', (chats: any[]) => { try { trackChatFlags(chats || []); } catch { /* ignore */ } });
 
   sock.ev.on('connection.update', async (update: any) => {
     const { connection, lastDisconnect, qr } = update;

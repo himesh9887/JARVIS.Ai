@@ -77,6 +77,12 @@ export function createApp() {
 }
 
 if (process.argv[1] && process.argv[1].endsWith('index.js') || process.argv[1]?.endsWith('index.ts')) {
+  process.on('unhandledRejection', (reason) => {
+    console.error('[AURA AI Backend] Unhandled Rejection (kept alive):', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[AURA AI Backend] Uncaught Exception (kept alive):', err);
+  });
   const app = createApp();
   app.listen(env.port, () => {
     console.log(`[AURA AI Backend] Listening on http://127.0.0.1:${env.port}`);
