@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MessageCircle, QrCode, RefreshCw, Send, CheckCircle2, XCircle, Power, Sparkles, ShieldCheck } from 'lucide-react';
 import { api } from '../../services/api';
+import PersonalWhatsAppCenter from './PersonalWhatsAppCenter';
 
 export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChange?: (count: number) => void }) {
   const [wa, setWa] = useState<{
@@ -28,6 +29,7 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
   const [availBusy, setAvailBusy] = useState(false);
   const [availNote, setAvailNote] = useState('');
   const [availSaving, setAvailSaving] = useState(false);
+  const [waModeTab, setWaModeTab] = useState<'live' | 'personal'>('live');
 
   async function refresh() {
     try {
@@ -117,6 +119,33 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
 
   return (
     <div className="space-y-5">
+      <div className="flex flex-wrap gap-2">
+        <button
+          onClick={() => setWaModeTab('live')}
+          className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold border transition ${
+            waModeTab === 'live'
+              ? 'border-cyan-400/55 bg-cyan-500/20 text-cyan-100'
+              : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-white'
+          }`}
+        >
+          WhatsApp Live Link &amp; Auto-Reply
+        </button>
+        <button
+          onClick={() => setWaModeTab('personal')}
+          className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold border transition ${
+            waModeTab === 'personal'
+              ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100'
+              : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-white'
+          }`}
+        >
+          Personal Assistant (Approval &amp; Smart Assist)
+        </button>
+      </div>
+
+      {waModeTab === 'personal' ? (
+        <PersonalWhatsAppCenter />
+      ) : (
+        <>
       {errMsg && (
         <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between">
           <span>{errMsg}</span>
@@ -478,6 +507,8 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
             ))}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

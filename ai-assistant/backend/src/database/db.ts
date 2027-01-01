@@ -368,6 +368,99 @@ function initSchema(db: DatabaseSync): void {
       creds_json TEXT NOT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS whatsapp_contact_preferences (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      contact_name TEXT NOT NULL,
+      masked_phone TEXT NOT NULL DEFAULT '',
+      phone_digits TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'general',
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      private_notes TEXT NOT NULL DEFAULT '',
+      preferred_language TEXT NOT NULL DEFAULT 'hinglish',
+      preferred_tone TEXT NOT NULL DEFAULT 'friendly',
+      default_style TEXT NOT NULL DEFAULT 'short',
+      smart_assist_enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_message_drafts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      contact_pref_id TEXT,
+      recipient_name TEXT NOT NULL,
+      masked_phone TEXT NOT NULL DEFAULT '',
+      phone_digits TEXT NOT NULL DEFAULT '',
+      draft_text TEXT NOT NULL,
+      language TEXT NOT NULL DEFAULT 'hinglish',
+      tone TEXT NOT NULL DEFAULT 'friendly',
+      category TEXT NOT NULL DEFAULT 'custom',
+      destination_app TEXT NOT NULL DEFAULT 'whatsapp',
+      mode TEXT NOT NULL DEFAULT 'approval',
+      status TEXT NOT NULL DEFAULT 'pending_confirmation',
+      confirmed_at TEXT,
+      opened_at TEXT,
+      expires_at TEXT,
+      reminder_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_message_templates (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'custom',
+      language TEXT NOT NULL DEFAULT 'hinglish',
+      tone TEXT NOT NULL DEFAULT 'friendly',
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_smart_rules (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rule_name TEXT NOT NULL,
+      contact_category TEXT NOT NULL DEFAULT 'all',
+      contact_pref_id TEXT,
+      target_language TEXT NOT NULL DEFAULT 'hinglish',
+      target_tone TEXT NOT NULL DEFAULT 'friendly',
+      target_length TEXT NOT NULL DEFAULT 'short',
+      followup_hours INTEGER NOT NULL DEFAULT 0,
+      quiet_hours_start TEXT NOT NULL DEFAULT '23:00',
+      quiet_hours_end TEXT NOT NULL DEFAULT '07:00',
+      draft_expiry_hours INTEGER NOT NULL DEFAULT 24,
+      notify_ready INTEGER NOT NULL DEFAULT 1,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_followup_tasks (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      contact_name TEXT NOT NULL,
+      masked_phone TEXT NOT NULL DEFAULT '',
+      task_text TEXT NOT NULL,
+      due_at TEXT NOT NULL,
+      reminder_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_action_audit (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      action_type TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ok',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_permission_settings (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      contacts_enabled INTEGER NOT NULL DEFAULT 0,
+      mic_enabled INTEGER NOT NULL DEFAULT 0,
+      notifications_enabled INTEGER NOT NULL DEFAULT 0,
+      files_enabled INTEGER NOT NULL DEFAULT 0,
+      calendar_enabled INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS jarvis_urgent_alerts (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

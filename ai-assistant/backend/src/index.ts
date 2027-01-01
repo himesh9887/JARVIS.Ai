@@ -16,6 +16,7 @@ import { personalRouter } from './routes/personal.js';
 import { adminRouter } from './routes/admin.js';
 import { voiceRouter } from './routes/voice.js';
 import { jarvisRouter } from './routes/jarvis.js';
+import { personalWhatsAppRouter } from './routes/personalWhatsApp.js';
 import { initSavedWhatsAppSessions } from './services/jarvis/whatsappBridge.js';
 
 export function createApp() {
@@ -56,6 +57,7 @@ export function createApp() {
   app.use('/api/admin', adminRouter);
   app.use('/api/voice', voiceRouter);
   app.use('/api/jarvis', jarvisRouter);
+  app.use('/api/jarvis/personal-whatsapp', personalWhatsAppRouter);
 
   // Serve built frontend in production (single-server cloud/Google deploy ready)
   const __dir = path.dirname(fileURLToPath(import.meta.url));
