@@ -35,13 +35,13 @@ function computeNextIstTimestamp(
   let hour = hourRaw;
   const hint = periodHint.toLowerCase();
 
-  if (/(subah|subhe|subha|morning|am|savere)/.test(hint)) {
+  if (/\b(subah|subhe|subha|morning|am|savere)\b/.test(hint)) {
     if (hour === 12) hour = 0;
-  } else if (/(dopahar|afternoon)/.test(hint)) {
+  } else if (/\b(dopahar|afternoon)\b/.test(hint)) {
     if (hour >= 1 && hour <= 6) hour += 12;
-  } else if (/(shaam|sham|evening|raat|rat|night|pm)/.test(hint)) {
+  } else if (/\b(shaam|sham|evening|raat|rat|night|pm)\b/.test(hint)) {
     if (hour >= 1 && hour <= 11) hour += 12;
-    else if (hour === 12 && /(raat|rat|night)/.test(hint)) hour = 0;
+    else if (hour === 12 && /\b(raat|rat|night)\b/.test(hint)) hour = 0;
   }
 
   hour = Math.max(0, Math.min(23, hour));
