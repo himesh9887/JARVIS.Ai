@@ -1213,6 +1213,16 @@ export async function sendDirectWhatsAppViaBaileys(userId: string, recipient: st
     for (const c of savedContacts) candidates.push(c);
     const inboxSenders = db.prepare('SELECT DISTINCT sender_name AS name, sender_jid AS jid, sender_phone AS phone FROM jarvis_whatsapp_inbox WHERE user_id = ?').all(userId) as Array<{ name: string; jid: string; phone?: string }>;
     for (const s of inboxSenders) candidates.push(s);
+    try {
+      const prefContacts = db.prepare('SELECT display_name AS name, phone_e164 AS phone FROM whatsapp_contact_preferences WHERE user_id = ? AND phone_e164 != ""').all(userId) as Array<{ name: string; phone: string }>;
+      for (const p of prefContacts) {
+        const digits = String(p.phone || '').replace(/[^\d]/g, '');
+        if (digits.length >= 10) {
+          const pn = digits.length === 10 ? `91${digits}` : digits;
+          candidates.push({ name: p.name, jid: `${pn}@s.whatsapp.net`, phone: pn });
+        }
+      }
+    } catch { /* ignore if table absent */ }
 
     let bestScore = 0;
     for (const c of candidates) {

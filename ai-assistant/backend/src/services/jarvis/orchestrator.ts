@@ -315,6 +315,8 @@ export function parseWhatsAppCommand(prompt: string): { recipient: string; messa
     /(?:msg|message|send|bhej|bhejo)\s+(.+?)\s+(?:on|par|pe|pr|per)\s+whatsapp(?:\s+(?:ki|that|saying|:|-))?\s+(.+)$/i,
     // "whatsapp himesh: hello bhai"
     /whatsapp\s+(?:to\s+)?([a-z0-9+][a-z0-9+ ]{1,30}?)\s*[:,-]\s*(.+)$/i,
+    // "<recipient> ko <message> bhej/bhejo/send [de/do/kar/kr]" (without requiring the word "message" or "whatsapp")
+    /^([a-zA-Z\u0900-\u097F0-9.+ ]{2,35}?)\s+(?:ko|को)\s+(?:ki\s+|that\s+)?(.+?)\s+(?:bhej|bhejo|send|भेज|भेजो)(?:\s+(?:de|do|kar|karo|kr|दे|दो|कर|करो)){0,2}[.!?]*$/i,
   ];
   for (let idx = 0; idx < patterns.length; idx++) {
     const m = raw.match(patterns[idx]);
@@ -329,7 +331,11 @@ export function parseWhatsAppCommand(prompt: string): { recipient: string; messa
         .replace(/^(?:es|is|iss)\s+number\s+(?:pr|par|pe)\s+/i, '')
         .trim();
       const message = cleanExtractedWhatsAppMessage(rawMsg, recipient);
-      if (recipient.length >= 2 && message.length >= 1) {
+      if (
+        recipient.length >= 2 &&
+        !/^(?:mujhe|mujhko|humko|hamein|me|us|song|gaana|video|photo|file|sms|link)$/i.test(recipient) &&
+        message.length >= 1
+      ) {
         return { recipient, message };
       }
     }
