@@ -303,7 +303,7 @@ async function draftReplyForIncoming(
       ],
       undefined,
       undefined,
-      { onToken: () => {} }
+      { signal: AbortSignal.timeout(6000), onToken: () => {} }
     );
     return res.content.replace(/^["']|["']$/g, '').trim() || (liveAvail.busy ? `Abhi ${user?.display_name || 'Himesh'} busy hain (${liveAvail.note || 'baad mein baat karenge'}).` : 'Hello! Message mil gaya, main thodi der me reply karta hoon.');
   } catch {
