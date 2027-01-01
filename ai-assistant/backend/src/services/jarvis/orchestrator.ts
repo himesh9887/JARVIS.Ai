@@ -867,7 +867,7 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     return getJarvisRun(userId, runId);
   }
 
-  const reminderCmd = parseReminderCommand(opts.prompt, userId);
+  const reminderCmd = !scheduledWaPre ? parseReminderCommand(opts.prompt, userId) : null;
   if (reminderCmd) {
     const rem = createReminder(userId, reminderCmd);
     const dueTimeStr = new Date(rem.due_at_ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
