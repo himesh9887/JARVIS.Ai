@@ -386,7 +386,7 @@ async function draftReplyForIncoming(
     const relationshipHint = detectSenderRelationship(senderName, incomingText);
     const availBlock = liveAvail.busy
       ? `\nCURRENT LIVE STATUS OF ${ownerDisplayName} (HIGHEST PRIORITY — MUST FOLLOW): ${ownerDisplayName} is currently BUSY (${liveAvail.note || 'no time right now, will talk later'}). Whatever the sender asks (e.g. "kya kar raha hai", "kist deni hai", "baat karni hai", "hi"), politely tell them this exact current activity/busy status in a natural human way matching their relationship tone, AND clearly assure them: "Maine aapka message/kaam note kar liya hai, jaise hi wo free/online honge main unko bata dunga aur wo aapse baat kar lenge!"`
-      : '';
+      : `\nCURRENT LIVE STATUS OF ${ownerDisplayName} (HIGHEST PRIORITY): ${ownerDisplayName} is currently AVAILABLE / FREE NOW (NOT BUSY). Do NOT say they are busy, sleeping, or unavailable — even if earlier messages or old memory mentioned being busy, ignore that and reply normally!`;
 
     let hardTimer: ReturnType<typeof setTimeout> | null = null;
     const aiPromise = generateWithFallback(
