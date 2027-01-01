@@ -847,8 +847,8 @@ export async function connectWhatsApp(
         }
       }
 
-      const ownerRow = db.prepare('SELECT name FROM users WHERE id = ?').get(userId) as { name?: string } | undefined;
-      const ownerFirstName = String(ownerRow?.name || 'Boss').trim().split(/\s+/)[0] || 'Boss';
+      const ownerRow = db.prepare('SELECT display_name FROM users WHERE id = ?').get(userId) as { display_name?: string } | undefined;
+      const ownerFirstName = String(ownerRow?.display_name || 'Boss').trim().split(/\s+/)[0] || 'Boss';
       const suggestedReply = isUrgent
         ? `Maine aapka urgent message turant ${ownerFirstName} tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
         : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext);
@@ -859,18 +859,27 @@ export async function connectWhatsApp(
       const id = newId('wa');
       if (autoReply && session.sock && (session.status === 'connected' || Boolean(session.sock?.user?.id))) {
         try {
-          try {
-            // Reply first on exact incoming jid (active Signal session), then fallback to altJid / phone JID
-            await session.sock.sendMessage(jid, { text: suggestedReply });
-          } catch (primaryErr) {
-            if (altJid && altJid !== jid) {
-              await session.sock.sendMessage(altJid, { text: suggestedReply });
-            } else if (senderPhone && senderPhone.length >= 10 && senderPhone.length <= 13) {
-              await session.sock.sendMessage(`${senderPhone}@s.whatsapp.net`, { text: suggestedReply });
-            } else {
-              throw primaryErr;
+          const candidateJids = Array.from(
+            new Set(
+              [
+                jid,
+                altJid,
+                senderPhone && senderPhone.length >= 10 && senderPhone.length <= 13 ? `${senderPhone}@s.whatsapp.net` : '',
+              ].filter(Boolean)
+            )
+          );
+          let sentOk = false;
+          let lastSendErr: any = null;
+          for (const target of candidateJids) {
+            try {
+              await session.sock.sendMessage(target, { text: suggestedReply });
+              sentOk = true;
+              break;
+            } catch (sendErr) {
+              lastSendErr = sendErr;
             }
           }
+          if (!sentOk) throw lastSendErr || new Error('Auto-send failed');
           db.prepare(`
             INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, final_reply, status, replied_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto_sent', datetime('now'))
@@ -889,6 +898,7 @@ export async function connectWhatsApp(
             void upsertMemoryToPinecone(userId, memId, memContent, memCategory, new Date().toISOString());
           } catch { /* ignore */ }
         } catch (err: any) {
+          console.error('[WA auto-reply send error]', err?.message || err);
           db.prepare(`
             INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, status, error)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?)
@@ -1143,11 +1153,12 @@ function scoreContactMatch(query: string, candidateName: string): number {
 
 export async function sendDirectWhatsAppViaBaileys(userId: string, recipient: string, message: string): Promise<{ sent: boolean; target?: string; matchedName?: string }> {
   const session = sessions.get(userId);
-  if (!session?.sock || session.status !== 'connected') return { sent: false };
+  if (!session?.sock || (session.status !== 'connected' && !session.sock?.user?.id)) return { sent: false };
 
   const rawDigits = recipient.replace(/[^\d]/g, '');
   const cleanDigits = rawDigits.length === 11 && rawDigits.startsWith('0') ? rawDigits.slice(1) : rawDigits;
   let targetJid = '';
+  let fallbackPhoneJid = '';
   let matchedName = recipient;
 
   if (recipient.includes('@')) {
@@ -1156,14 +1167,14 @@ export async function sendDirectWhatsAppViaBaileys(userId: string, recipient: st
     const phone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
     targetJid = `${phone}@s.whatsapp.net`;
   } else {
-    const candidates: Array<{ name: string; jid: string }> = [];
+    const candidates: Array<{ name: string; jid: string; phone?: string }> = [];
     for (const [name, jid] of session.contacts.entries()) {
       candidates.push({ name, jid });
     }
     const db = getDb();
-    const savedContacts = db.prepare('SELECT name, jid FROM jarvis_whatsapp_contacts WHERE user_id = ?').all(userId) as Array<{ name: string; jid: string }>;
+    const savedContacts = db.prepare('SELECT name, jid, phone FROM jarvis_whatsapp_contacts WHERE user_id = ?').all(userId) as Array<{ name: string; jid: string; phone?: string }>;
     for (const c of savedContacts) candidates.push(c);
-    const inboxSenders = db.prepare('SELECT DISTINCT sender_name AS name, sender_jid AS jid FROM jarvis_whatsapp_inbox WHERE user_id = ?').all(userId) as Array<{ name: string; jid: string }>;
+    const inboxSenders = db.prepare('SELECT DISTINCT sender_name AS name, sender_jid AS jid, sender_phone AS phone FROM jarvis_whatsapp_inbox WHERE user_id = ?').all(userId) as Array<{ name: string; jid: string; phone?: string }>;
     for (const s of inboxSenders) candidates.push(s);
 
     let bestScore = 0;
@@ -1173,12 +1184,28 @@ export async function sendDirectWhatsAppViaBaileys(userId: string, recipient: st
         bestScore = sc;
         targetJid = c.jid;
         matchedName = c.name;
+        const p = String(c.phone || '').replace(/[^\d]/g, '');
+        fallbackPhoneJid = p.length >= 10 && p.length <= 15 ? `${p.length === 10 ? `91${p}` : p}@s.whatsapp.net` : '';
       }
+    }
+
+    if (!targetJid && cleanDigits.length >= 10 && cleanDigits.length <= 15) {
+      const phone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+      targetJid = `${phone}@s.whatsapp.net`;
     }
   }
 
   if (!targetJid) return { sent: false };
-  await session.sock.sendMessage(targetJid, { text: message });
+  try {
+    await session.sock.sendMessage(targetJid, { text: message });
+  } catch (err) {
+    if (fallbackPhoneJid && fallbackPhoneJid !== targetJid) {
+      await session.sock.sendMessage(fallbackPhoneJid, { text: message });
+      targetJid = fallbackPhoneJid;
+    } else {
+      throw err;
+    }
+  }
   writeAudit('jarvis.whatsapp.sent_live', { userId, resource: targetJid, details: { recipient, matchedName } });
   return { sent: true, target: targetJid, matchedName };
 }
