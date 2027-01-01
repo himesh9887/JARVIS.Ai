@@ -331,6 +331,7 @@ export function parseWhatsAppCommand(prompt: string): { recipient: string; messa
       const rawMsg = idx === 4 ? m[1] : m[2];
       const recipient = rawRec
         .trim()
+        .replace(/^(?:(?:ab|abhi|ek\s+kaam\s+(?:kar|kr|karo)|bhai|yaar|yrr|sun|suno|please|pls|plz|jarvis|zara|achha|accha|haan|han|ok|theek\s+hai)\s*[,!]?\s*)+/i, '')
         .replace(/^(?:(?:whatsapp|वॉट्सएप|व्हाट्सएप)\s+(?:pr|per|par|pe|on|पर|पे)\s+)/i, '')
         .replace(/^(?:msg|message|मैसेज)\s+(?:bhej|send|कर|भेज)\s+/i, '')
         .replace(/\s+(?:ko|को)$/i, '')
@@ -843,7 +844,7 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
   const mananaWaPre = parseMananaWhatsAppCommand(opts.prompt);
   const powerReq = resolvePowerAction(opts.prompt);
   const userPerms = getUserDesktopPermissions(userId);
-  const allowDirectWhatsApp = Boolean((waPreParsed || waFollowUpPreParsed || scheduledWaPre || mananaWaPre) && userPerms.openApps && userPerms.autoSendWhatsApp);
+  const allowDirectWhatsApp = Boolean((waPreParsed || waFollowUpPreParsed || scheduledWaPre || mananaWaPre) && userPerms.autoSendWhatsApp);
 
   if (safety.requiresConfirmation && !opts.confirmed && !allowDirectWhatsApp) {
     const waParsed = parseWhatsAppCommand(opts.prompt);
@@ -1356,11 +1357,25 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       }
 
       if (waCmd && (opts.confirmed || allowDirectWhatsApp)) {
-        const liveRes = await sendDirectWhatsAppViaBaileys(userId, waCmd.recipient, waCmd.message).catch(() => ({ sent: false, matchedName: undefined }));
+        const isRakhiTarget = /rakhi|bhabhi/i.test(waCmd.recipient) || /राखी/.test(waCmd.recipient) || waCmd.recipient.includes('9672542182');
+        let resolvedRecipient = waCmd.recipient;
+        if (isRakhiTarget && !waCmd.recipient.includes('@')) {
+          const rakhiContact = db.prepare(
+            "SELECT jid FROM jarvis_whatsapp_contacts WHERE user_id = ? AND (lower(name) LIKE '%rakhi%' OR phone LIKE '%9672542182%') LIMIT 1"
+          ).get(userId) as { jid?: string } | undefined;
+          const rakhiInbox = !rakhiContact?.jid
+            ? (db.prepare("SELECT sender_jid AS jid FROM jarvis_whatsapp_inbox WHERE user_id = ? AND (lower(sender_name) LIKE '%rakhi%' OR sender_phone LIKE '%9672542182%') ORDER BY created_at DESC LIMIT 1").get(userId) as { jid?: string } | undefined)
+            : undefined;
+          resolvedRecipient = rakhiContact?.jid || rakhiInbox?.jid || '919672542182@s.whatsapp.net';
+        }
+        const finalMsg = isRakhiTarget && !/\bbhabhi\b/i.test(waCmd.message)
+          ? `Bhabhi ji, ${waCmd.message}`
+          : waCmd.message;
+        const liveRes = await sendDirectWhatsAppViaBaileys(userId, resolvedRecipient, finalMsg).catch(() => ({ sent: false, matchedName: undefined }));
         if (liveRes.sent) {
-          const targetLabel = liveRes.matchedName || waCmd.recipient;
-          logStep(runId, 'desktop', 'completed', `Sent live WhatsApp to ${targetLabel}`, waCmd.message, Date.now() - t0);
-          const reply = `Done! Connected WhatsApp se seedha **${targetLabel}** ko message bhej diya: **"${waCmd.message}"** ✅`;
+          const targetLabel = isRakhiTarget ? 'Bhabhi ji (Rakhi)' : (liveRes.matchedName || waCmd.recipient);
+          logStep(runId, 'desktop', 'completed', `Sent live WhatsApp to ${targetLabel}`, finalMsg, Date.now() - t0);
+          const reply = `Done! Connected WhatsApp se seedha **${targetLabel}** ko message bhej diya: **"${finalMsg}"** ✅`;
           db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
           return getJarvisRun(userId, runId);
         }
