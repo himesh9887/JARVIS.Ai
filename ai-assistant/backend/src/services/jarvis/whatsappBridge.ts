@@ -252,6 +252,10 @@ const ELDER_RELATIONS: Array<{ re: RegExp; label: string }> = [
 export function detectSenderRelationship(senderName: string, incomingText: string): string {
   const msg = incomingText.toLowerCase();
 
+  if (/\brakhi\b/i.test(senderName) || /राखी/.test(senderName)) {
+    return 'GF_BHABHI (Bhabhi): Contact is the owner\'s girlfriend Rakhi! STRICTLY address her warmly and respectfully as "Bhabhi" or "Bhabhi ji" (NEVER call her "bhai", "behan", or "sister"). Whenever referring to the owner (Himesh), ALWAYS call him "Sir" (e.g., "Haanji Bhabhi ji, Sir abhi...").';
+  }
+
   for (const rel of ELDER_RELATIONS) {
     if (rel.re.test(senderName)) {
       return `FAMILY_ELDER (${rel.label}): STRICTLY address them ONLY as "${rel.label}" (e.g., if they say Hi/Hello, reply "Hello ${rel.label}, batayein kya kaam hai?" or "Haan ${rel.label}, namaste! Kahiye kya kaam tha?"). NEVER use their personal/first name (like Suresh/Ramesh/etc.), NEVER use "bhai" or "yaar", and NEVER use "tu". Always use "aap" / "ji".`;
@@ -291,6 +295,9 @@ export function buildInstantFallbackReply(
 
   if (liveAvail.busy) {
     const busyNote = liveAvail.note || 'abhi kaam mein busy hoon';
+    if (rel.startsWith('GF_BHABHI')) {
+      return `Haanji Bhabhi ji! Sir abhi thoda busy hain (${busyNote}). Maine aapka message note kar liya hai, free hote hi Sir aapse baat karenge!`;
+    }
     if (isElderOrFormal) {
       return `Namaste ji! ${ownerName} abhi thoda busy hain (${busyNote}). Maine aapka message note kar liya hai, free hote hi wo aapse baat karenge.`;
     }
@@ -334,6 +341,9 @@ export function buildInstantFallbackReply(
   }
 
   if (isGreeting) {
+    if (rel.startsWith('GF_BHABHI')) {
+      return 'Haanji Bhabhi ji, hello! Bataiye kya haal hai, Sir se kya baat karni hai?';
+    }
     if (rel.startsWith('FAMILY_ELDER') || rel.startsWith('ELDER_BROTHER')) {
       return 'Haanji namaste! Batayein kya kaam tha?';
     }
@@ -349,6 +359,9 @@ export function buildInstantFallbackReply(
     return 'Haanji, hello! Bataiye kya kaam hai, kya baat karni hai?';
   }
 
+  if (rel.startsWith('GF_BHABHI')) {
+    return 'Haanji Bhabhi ji, aapka message mil gaya hai! Main Sir ko bata dunga, bataiye aur kya madad karun?';
+  }
   if (isElderOrFormal) {
     return 'Haanji, aapka message mil gaya hai. Batayein iske baare mein kya karna hai?';
   }
