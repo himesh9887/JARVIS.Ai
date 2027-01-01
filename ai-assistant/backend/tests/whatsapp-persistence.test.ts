@@ -12,6 +12,8 @@ const { getDb } = await import('../src/database/db.js');
 const {
   getWhatsAppStatus,
   disconnectWhatsApp,
+  extractMessageDetails,
+  buildInstantFallbackReply,
 } = await import('../src/services/jarvis/whatsappBridge.js');
 
 test('WhatsApp session persistence, QR suppression, and manual logout', async () => {
@@ -52,4 +54,25 @@ test('WhatsApp session persistence, QR suppression, and manual logout', async ()
   } catch {
     // ignore Windows file lock on temp SQLite cleanup
   }
+});
+
+test('WhatsApp message extraction and instant 1-2s fallback replies cover all message types', () => {
+  assert.equal(extractMessageDetails({ message: { conversation: 'Hi' } }).text, 'Hi');
+  assert.equal(extractMessageDetails({ message: { extendedTextMessage: { text: 'Hello bhai' } } }).text, 'Hello bhai');
+  assert.equal(extractMessageDetails({ message: { imageMessage: {} } }).text, '[Photo]');
+  assert.equal(extractMessageDetails({ message: { audioMessage: {} } }).text, '[Voice/Audio message]');
+  assert.equal(extractMessageDetails({ message: { stickerMessage: {} } }).text, '[Sticker]');
+  assert.equal(extractMessageDetails({ message: { protocolMessage: { type: 0 } } }).text, '');
+
+  const friendHi = buildInstantFallbackReply('Rahul Bhai', 'Hi', { busy: false, note: '' });
+  assert.match(friendHi, /bhai/i);
+
+  const elderHi = buildInstantFallbackReply('Chacha ji', 'Hello', { busy: false, note: '' });
+  assert.match(elderHi, /namaste/i);
+
+  const busyReply = buildInstantFallbackReply('Aman', 'Hello', { busy: true, note: 'Abhi meeting mein hoon' });
+  assert.match(busyReply, /Abhi meeting mein hoon/i);
+
+  const generalMsg = buildInstantFallbackReply('Unknown', 'Kal milte hain kya?', { busy: false, note: '' });
+  assert.ok(generalMsg.length > 0);
 });

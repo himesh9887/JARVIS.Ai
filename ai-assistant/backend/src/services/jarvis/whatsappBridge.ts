@@ -181,10 +181,24 @@ function unwrapWaMessage(rawMsg: any): any {
   return m;
 }
 
-function extractMessageDetails(msg: any): { text: string; isStatusReply: boolean; statusContext: string } {
+function parseMessageTimestampSec(rawTs: unknown): number {
+  if (typeof rawTs === 'number') return Number.isFinite(rawTs) ? rawTs : 0;
+  if (typeof rawTs === 'bigint') return Number(rawTs);
+  if (typeof rawTs === 'string') {
+    const n = Number(rawTs);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if (typeof rawTs === 'object' && rawTs !== null && 'low' in rawTs) {
+    const low = Number((rawTs as { low?: unknown }).low);
+    return Number.isFinite(low) ? low : 0;
+  }
+  return 0;
+}
+
+export function extractMessageDetails(msg: any): { text: string; isStatusReply: boolean; statusContext: string } {
   const m = unwrapWaMessage(msg?.message);
   if (!m) return { text: '', isStatusReply: false, statusContext: '' };
-  const text = (
+  let text = (
     m.conversation ||
     m.extendedTextMessage?.text ||
     m.imageMessage?.caption ||
@@ -192,8 +206,21 @@ function extractMessageDetails(msg: any): { text: string; isStatusReply: boolean
     m.documentMessage?.caption ||
     m.buttonsResponseMessage?.selectedDisplayText ||
     m.listResponseMessage?.title ||
+    m.templateButtonReplyMessage?.selectedDisplayText ||
+    m.interactiveResponseMessage?.body?.text ||
     ''
   ).trim();
+
+  if (!text) {
+    if (m.imageMessage) text = '[Photo]';
+    else if (m.videoMessage) text = '[Video]';
+    else if (m.audioMessage) text = '[Voice/Audio message]';
+    else if (m.stickerMessage) text = '[Sticker]';
+    else if (m.documentMessage) text = '[Document]';
+    else if (m.locationMessage || m.liveLocationMessage) text = '[Location]';
+    else if (m.contactMessage || m.contactsArrayMessage) text = '[Contact]';
+  }
+
   const ctx = m.extendedTextMessage?.contextInfo;
   const isStatusReply = ctx?.remoteJid === 'status@broadcast';
   const qm = ctx?.quotedMessage;
@@ -245,6 +272,55 @@ export function detectSenderRelationship(senderName: string, incomingText: strin
   return 'NEUTRAL_AUTO: Check name/tone carefully — if male friend/peer, casual "yaar" / "bhai" / "dost" is great; if female friend use polite warm tone (never "bhai"); if elder or unclear keep it respectful with "aap" / "ji" and never use personal name rudely.';
 }
 
+const AI_AUTO_REPLY_TIMEOUT_MS = 1400;
+
+export function buildInstantFallbackReply(
+  senderName: string,
+  incomingText: string,
+  liveAvail: { busy: boolean; note: string },
+  ownerName = 'Boss'
+): string {
+  const rel = detectSenderRelationship(senderName, incomingText);
+  const trimmed = incomingText.trim();
+  const isGreeting = /^(hi+|hello+|hey+|hlo+|hy+|namaste|namaskar|salam|assalam|good\s*(morning|afternoon|evening|night)|kaise\s*ho|kya\s*haal|how\s*are\s*you|aur\s*batao|sun|oye|\?+)[!.,?\s]*$/i.test(trimmed);
+
+  if (liveAvail.busy) {
+    const busyNote = liveAvail.note || 'abhi kaam mein busy hoon';
+    if (rel.startsWith('FAMILY_ELDER') || rel.startsWith('ELDER_BROTHER') || rel.startsWith('FORMAL_RESPECT')) {
+      return `Namaste ji! ${ownerName} abhi thoda busy hain (${busyNote}). Maine aapka message note kar liya hai, free hote hi wo aapse baat karenge.`;
+    }
+    return `Abhi thoda busy hoon (${busyNote}), maine aapka message note kar liya hai. Free hote hi baat karte hain!`;
+  }
+
+  if (trimmed === '[Voice/Audio message]') {
+    return 'Haanji, aapka voice message mil gaya hai! Abhi sun kar reply karta hoon, ya aap text mein bata sakte hain kya kaam hai?';
+  }
+  if (trimmed === '[Photo]' || trimmed === '[Video]' || trimmed === '[Document]' || trimmed === '[Sticker]') {
+    return 'Haanji, mil gaya! Bataiye iske baare mein kya baat karni hai?';
+  }
+
+  if (isGreeting) {
+    if (rel.startsWith('FAMILY_ELDER') || rel.startsWith('ELDER_BROTHER')) {
+      return 'Haanji namaste! Batayein kya kaam tha?';
+    }
+    if (rel.startsWith('FORMAL_RESPECT')) {
+      return 'Hello! Batayein, kaise madad kar sakta hoon?';
+    }
+    if (rel.startsWith('SISTER_OR_GIRL_CALLING_BHAIYA')) {
+      return 'Haan behna, bolo! Sab badhiya, kya kaam tha?';
+    }
+    if (rel.startsWith('FRIEND_BHAI')) {
+      return 'Haan bhai, bolo! Kya haal hai, kya kaam tha?';
+    }
+    return 'Haanji, hello! Bataiye kya kaam hai, kya baat karni hai?';
+  }
+
+  if (rel.startsWith('FAMILY_ELDER') || rel.startsWith('ELDER_BROTHER') || rel.startsWith('FORMAL_RESPECT')) {
+    return 'Haanji, aapka message mil gaya hai. Batayein iske baare mein kya karna hai?';
+  }
+  return 'Haanji, message mil gaya! Bataiye kya kaam tha?';
+}
+
 async function draftReplyForIncoming(
   userId: string,
   senderJid: string,
@@ -252,12 +328,15 @@ async function draftReplyForIncoming(
   incomingText: string,
   statusContext = ''
 ): Promise<string> {
+  const liveAvail = getUserLiveAvailability(userId);
+  let ownerDisplayName = 'Boss';
   try {
     const db = getDb();
     const user = db.prepare('SELECT display_name FROM users WHERE id = ?').get(userId) as { display_name?: string } | undefined;
+    ownerDisplayName = user?.display_name || 'Boss';
     const mems = db.prepare('SELECT content FROM user_memory WHERE user_id = ? ORDER BY created_at DESC LIMIT 10').all(userId) as Array<{ content: string }>;
     const memBlock = mems.length ? `\nUser context:\n${mems.map((m) => `- ${m.content}`).join('\n')}` : '';
-    const statusNote = statusContext ? `\nNote: The sender is replying to ${user?.display_name || 'the user'}'s WhatsApp Status ("${statusContext.slice(0, 120)}").` : '';
+    const statusNote = statusContext ? `\nNote: The sender is replying to ${ownerDisplayName}'s WhatsApp Status ("${statusContext.slice(0, 120)}").` : '';
 
     // Load last 6 exchanges with this exact sender for natural continuity
     const prevMsgs = db.prepare(`
@@ -271,18 +350,18 @@ async function draftReplyForIncoming(
       : '';
 
     const relationshipHint = detectSenderRelationship(senderName, incomingText);
-    const liveAvail = getUserLiveAvailability(userId);
     const availBlock = liveAvail.busy
-      ? `\nCURRENT LIVE STATUS OF ${user?.display_name || 'the user'} (HIGHEST PRIORITY — MUST FOLLOW): ${user?.display_name || 'The user'} is currently BUSY (${liveAvail.note || 'no time right now, will talk later'}). Whatever the sender asks (e.g. "kya kar raha hai", "kist deni hai", "baat karni hai", "hi"), politely tell them this exact current activity/busy status in a natural human way matching their relationship tone, AND clearly assure them: "Maine aapka message/kaam note kar liya hai, jaise hi wo free/online honge main unko bata dunga aur wo aapse baat kar lenge!"`
+      ? `\nCURRENT LIVE STATUS OF ${ownerDisplayName} (HIGHEST PRIORITY — MUST FOLLOW): ${ownerDisplayName} is currently BUSY (${liveAvail.note || 'no time right now, will talk later'}). Whatever the sender asks (e.g. "kya kar raha hai", "kist deni hai", "baat karni hai", "hi"), politely tell them this exact current activity/busy status in a natural human way matching their relationship tone, AND clearly assure them: "Maine aapka message/kaam note kar liya hai, jaise hi wo free/online honge main unko bata dunga aur wo aapse baat kar lenge!"`
       : '';
 
-    const res = await generateWithFallback(
+    let hardTimer: ReturnType<typeof setTimeout> | null = null;
+    const aiPromise = generateWithFallback(
       userId,
       [
         {
           role: 'system',
           content:
-            `You are drafting a WhatsApp reply on behalf of ${user?.display_name || 'the user'} via J.A.R.V.I.S.\n` +
+            `You are drafting a WhatsApp reply on behalf of ${ownerDisplayName} via J.A.R.V.I.S.\n` +
             `DETECTED RELATIONSHIP RULE (MUST FOLLOW): ${relationshipHint}\n` +
             availBlock +
             'MOOD, COMEDY & EMOTION MATCHING (Think & feel before replying!):\n' +
@@ -303,18 +382,19 @@ async function draftReplyForIncoming(
       ],
       undefined,
       undefined,
-      { signal: AbortSignal.timeout(6000), onToken: () => {} }
+      { signal: AbortSignal.timeout(AI_AUTO_REPLY_TIMEOUT_MS), onToken: () => {} }
     );
-    return res.content.replace(/^["']|["']$/g, '').trim() || (liveAvail.busy ? `Abhi ${user?.display_name || 'Himesh'} busy hain (${liveAvail.note || 'baad mein baat karenge'}).` : 'Hello! Message mil gaya, main thodi der me reply karta hoon.');
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      hardTimer = setTimeout(() => reject(new Error('AI reply timeout')), AI_AUTO_REPLY_TIMEOUT_MS);
+    });
+
+    const res = await Promise.race([aiPromise, timeoutPromise]).finally(() => {
+      if (hardTimer) clearTimeout(hardTimer);
+    });
+    return res.content.replace(/^["']|["']$/g, '').trim() || buildInstantFallbackReply(senderName, incomingText, liveAvail, ownerDisplayName);
   } catch {
-    const liveAvail = getUserLiveAvailability(userId);
-    if (liveAvail.busy) {
-      return `Abhi thoda busy hoon (${liveAvail.note || 'kaam mein hoon'}), maine aapka message note kar liya hai. Free hote hi baat karte hain!`;
-    }
-    if (/^(hi+|hello+|hey+|hlo|namaste)[!.,?\s]*$/i.test(incomingText.trim())) {
-      return 'Haanji, hello! Bataiye kya kaam hai, kya baat karni hai?';
-    }
-    return 'Haanji, message mil gaya! Bataiye kya kaam tha?';
+    return buildInstantFallbackReply(senderName, incomingText, liveAvail, ownerDisplayName);
   }
 }
 
@@ -667,22 +747,17 @@ export async function connectWhatsApp(
     }
   });
 
-  sock.ev.on('messages.upsert', async (evt: any) => {
-    const isNotify = evt?.type === 'notify';
-    const isRecentAppend = evt?.type === 'append';
-    if (!isNotify && !isRecentAppend) return;
-    const nowSec = Math.floor(Date.now() / 1000);
+  const handleIncomingMessage = async (msg: any, isRecentAppend: boolean, nowSec: number) => {
     const db = getDb();
-    for (const msg of evt.messages || []) {
-      try {
-        if (isRecentAppend) {
-          const ts = Number(msg?.messageTimestamp || 0);
-          if (!ts || nowSec - ts > 90) continue;
-        }
-        const jid = String(msg?.key?.remoteJid || '');
-        const altJid = String(msg?.key?.remoteJidAlt || '');
-        if (!jid || msg?.key?.fromMe) continue;
-        if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
+    try {
+      if (isRecentAppend) {
+        const ts = parseMessageTimestampSec(msg?.messageTimestamp);
+        if (!ts || nowSec - ts > 90) return;
+      }
+      const jid = String(msg?.key?.remoteJid || '');
+      const altJid = String(msg?.key?.remoteJidAlt || '');
+      if (!jid || msg?.key?.fromMe) return;
+      if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) return;
 
       // STRICT: Never auto-reply to Archived ("अचीवर्स") or Locked ("चैट लॉक") chats (check both JID & LID alias + phone)!
       const phoneKey = jid.split('@')[0];
@@ -696,17 +771,17 @@ export async function connectWhatsApp(
         (pushLower && (session.archivedJids.has(`name:${pushLower}`) || session.lockedJids.has(`name:${pushLower}`)));
       if (isProtected) {
         writeAudit('jarvis.whatsapp.skipped_protected', { userId, resource: phoneKey });
-        continue;
+        return;
       }
 
       const details = extractMessageDetails(msg);
       const text = details.text;
-      if (!text) continue;
+      if (!text) return;
 
       const waMsgId = String(msg?.key?.id || '');
       if (waMsgId) {
         const dup = db.prepare('SELECT id FROM jarvis_whatsapp_inbox WHERE user_id = ? AND wa_msg_id = ?').get(userId, waMsgId);
-        if (dup) continue;
+        if (dup) return;
       }
 
       const rawPush = String(msg?.pushName || '').trim();
@@ -749,27 +824,25 @@ export async function connectWhatsApp(
         `).run(alertId, userId, senderName, senderPhone, alertMsg);
         writeAudit('jarvis.whatsapp.urgent_alert', { userId, resource: senderPhone || jid, details: { senderName, text: text.slice(0, 120) } });
 
-        if (isUrgent || isNote) {
-          // 1. Ring Laptop speakers + Windows balloon notification via Desktop Agent
-          if (isUrgent) {
-            void callDesktopAgent(userId, '/system/urgent-ring', {
-              method: 'POST',
-              body: { sender: senderName, message: text },
-              timeoutMs: 4000,
-            }).catch(() => {});
-          }
+        // 1. Ring Laptop speakers + Windows balloon notification via Desktop Agent
+        if (isUrgent) {
+          void callDesktopAgent(userId, '/system/urgent-ring', {
+            method: 'POST',
+            body: { sender: senderName, message: text },
+            timeoutMs: 4000,
+          }).catch(() => {});
+        }
 
-          // 2. Send alert to the user's OWN WhatsApp so their phone notifies/rings even away from PC
-          const ownRaw = session.sock?.user?.id || '';
-          const ownPhone = ownRaw ? ownRaw.split(':')[0].split('@')[0] : '';
-          if (ownPhone && session.sock && session.status === 'connected') {
-            const selfJid = `${ownPhone}@s.whatsapp.net`;
-            if (selfJid !== jid) {
-              const header = isUrgent ? '🚨 *URGENT WHATSAPP ALERT* 🚨' : '📌 *IMPORTANT WHATSAPP NOTE* 📌';
-              void session.sock.sendMessage(selfJid, {
-                text: `${header}\n*From:* ${senderName} (${displayPhone})\n*Message:* "${text}"\n\nMaine yeh note save kar liya hai.`,
-              }).catch(() => {});
-            }
+        // 2. Send alert to the user's OWN WhatsApp so their phone notifies/rings even away from PC
+        const ownRaw = session.sock?.user?.id || '';
+        const ownPhone = ownRaw ? ownRaw.split(':')[0].split('@')[0] : '';
+        if (ownPhone && session.sock && session.status === 'connected') {
+          const selfJid = `${ownPhone}@s.whatsapp.net`;
+          if (selfJid !== jid) {
+            const header = isUrgent ? '🚨 *URGENT WHATSAPP ALERT* 🚨' : '📌 *IMPORTANT WHATSAPP NOTE* 📌';
+            void session.sock.sendMessage(selfJid, {
+              text: `${header}\n*From:* ${senderName} (${displayPhone})\n*Message:* "${text}"\n\nMaine yeh note save kar liya hai.`,
+            }).catch(() => {});
           }
         }
       }
@@ -832,10 +905,19 @@ export async function connectWhatsApp(
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval')
         `).run(id, userId, waMsgId, jid, senderName, senderPhone, text, suggestedReply);
       }
-      } catch (msgErr) {
-        console.error('[WA messages.upsert error]', msgErr);
-      }
+    } catch (msgErr) {
+      console.error('[WA messages.upsert error]', msgErr);
     }
+  };
+
+  sock.ev.on('messages.upsert', async (evt: any) => {
+    const isNotify = evt?.type === 'notify';
+    const isRecentAppend = evt?.type === 'append';
+    if (!isNotify && !isRecentAppend) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    await Promise.allSettled(
+      (evt.messages || []).map((msg: any) => handleIncomingMessage(msg, isRecentAppend, nowSec))
+    );
   });
 
   return { status: session.status, connectionState: session.connectionState, qrDataUrl: session.qrDataUrl };
