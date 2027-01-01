@@ -25,6 +25,7 @@ const PROVIDER_KEYS: Record<string, () => boolean> = {
   openrouter: () => Boolean(env.openrouterApiKey),
   openai: () => Boolean(env.openaiApiKey),
   gemini: () => Boolean(env.geminiApiKey),
+  xai: () => Boolean(env.xaiApiKey),
   anthropic: () => Boolean(env.anthropicApiKey),
   ollama: () => Boolean(process.env.OLLAMA_ENABLED === 'true'),
   elevenlabs: () => Boolean(env.elevenlabsApiKey),
@@ -76,7 +77,7 @@ async function callOpenAICompatible(
   extraHeaders: Record<string, string> = {}
 ): Promise<{ content: string; promptTokens: number; completionTokens: number }> {
   const timeoutCtrl = new AbortController();
-  const timer = setTimeout(() => timeoutCtrl.abort(), 11000);
+  const timer = setTimeout(() => timeoutCtrl.abort(), 5000);
   const combinedSignal = callbacks.signal
     ? AbortSignal.any([callbacks.signal, timeoutCtrl.signal])
     : timeoutCtrl.signal;
@@ -222,7 +223,8 @@ async function callGemini(
   const body: Record<string, unknown> = { contents };
   if (sysMsg) body.systemInstruction = { parts: [{ text: sysMsg }] };
 
-  const timeoutMs = model.includes('hydrogen') ? 22000 : 12000;
+  const hasFallback = Boolean(env.xaiApiKey || env.openaiApiKey || env.openrouterApiKey);
+  const timeoutMs = model.includes('hydrogen') ? (hasFallback ? 6000 : 18000) : (hasFallback ? 4500 : 10000);
   const timeoutCtrl = new AbortController();
   const timer = setTimeout(() => timeoutCtrl.abort(), timeoutMs);
   const signal = callbacks.signal ? AbortSignal.any([callbacks.signal, timeoutCtrl.signal]) : timeoutCtrl.signal;
@@ -333,6 +335,12 @@ const FAST_GEMINI_FALLBACKS = [
   'gemini-4-hydrogen',
 ];
 
+const FAST_XAI_FALLBACKS = [
+  'grok-3-mini-fast',
+  'grok-3-mini',
+  'grok-2-latest',
+];
+
 // Brief cooldown so providers returning 403/401 (e.g. billing disabled) don't slow every request
 const providerCooldownUntil = new Map<string, number>();
 
@@ -351,9 +359,9 @@ export async function generateWithFallback(
     candidates.sort((a, b) => (a.provider_id === effectivePrefProvider ? -1 : b.provider_id === effectivePrefProvider ? 1 : 0));
   }
 
-  if (candidates.length === 0) {
+  if (candidates.length === 0 && !env.xaiApiKey) {
     throw new Error(
-      'No AI provider API key is configured. Add GEMINI_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY in backend/.env.'
+      'No AI provider API key is configured. Add GEMINI_API_KEY, XAI_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY in backend/.env.'
     );
   }
 
@@ -385,6 +393,12 @@ export async function generateWithFallback(
       attempts.push({ providerId, modelName: baseModel });
     }
   }
+  // Always ensure xAI Grok is in the fast fallback chain when XAI_API_KEY is configured
+  if (env.xaiApiKey && !seenProvider.has('xai') && (providerCooldownUntil.get('xai') || 0) <= Date.now()) {
+    for (const m of new Set([env.xaiModel, ...FAST_XAI_FALLBACKS])) {
+      attempts.push({ providerId: 'xai', modelName: m });
+    }
+  }
   if (attempts.length === 0) {
     // Allow retry if everything was in cooldown
     for (const cand of candidates) {
@@ -407,6 +421,8 @@ export async function generateWithFallback(
         res = await callOpenAICompatible('https://api.openai.com/v1', env.openaiApiKey, modelName, messages, callbacks);
       } else if (providerId === 'gemini') {
         res = await callGemini(env.geminiApiKey, modelName, messages, callbacks);
+      } else if (providerId === 'xai') {
+        res = await callOpenAICompatible('https://api.x.ai/v1', env.xaiApiKey, modelName, messages, callbacks);
       } else if (providerId === 'anthropic') {
         res = await callAnthropic(env.anthropicApiKey, modelName, messages, callbacks);
       } else if (providerId === 'ollama') {

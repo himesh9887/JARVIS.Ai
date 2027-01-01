@@ -30,6 +30,8 @@ export const env = {
   openaiImageModel: process.env.OPENAI_IMAGE_MODEL || 'gpt-image-1',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  xaiApiKey: process.env.XAI_API_KEY || process.env.GROK_API_KEY || '',
+  xaiModel: process.env.XAI_MODEL || 'grok-3-mini-fast',
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
   anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest',
   ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
