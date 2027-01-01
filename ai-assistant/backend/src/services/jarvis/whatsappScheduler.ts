@@ -77,29 +77,58 @@ export function parseScheduledWhatsAppCommand(prompt: string): ScheduledWhatsApp
   const raw = prompt.trim();
   const lower = raw.toLowerCase();
 
-  // Must mention a clock time like "7 baje", "7:30 bhje", "7 am", "19:00"
-  const timeMatch = raw.match(
-    /(?:(?:roz|daily|har\s*roz|everyday|kal|aaj)\s+)*(?:(subah|subhe|subha|savere|morning|dopahar|afternoon|shaam|sham|evening|raat|rat|night)\s+(?:ke|ko)?\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|bhje|bje|bajey)\b(?:\s*(subah|subhe|subha|morning|shaam|sham|evening|raat|rat|night))?/i
-  );
-  if (!timeMatch) return null;
-
-  const hourRaw = Number(timeMatch[2]);
-  const minute = timeMatch[3] ? Number(timeMatch[3]) : 0;
-  if (Number.isNaN(hourRaw) || hourRaw < 0 || hourRaw > 23 || minute < 0 || minute > 59) return null;
-
-  // Must also look like a message/send intent
+  // Must look like a message/send intent
   if (!/\b(msg|message|messages|bhej|bhejna|send|bol|bata|reply|wish|good\s+morning|good\s+night)\b/i.test(lower)) {
     return null;
   }
 
-  const periodHint = [timeMatch[1] || '', timeMatch[4] || '', timeMatch[5] || ''].join(' ').trim();
-  const forceTomorrow = /\bkal\b|\btomorrow\b/i.test(lower);
-  const recurringDaily = /\b(roz|rozz|daily|har\s*roz|har\s*din|everyday)\b/i.test(lower);
-  const { sendAtMs, sendAtLabel } = computeNextIstTimestamp(hourRaw, minute, periodHint, forceTomorrow);
+  let matchedTimeStr = '';
+  let sendAtMs = 0;
+  let sendAtLabel = '';
+  let recurringDaily = false;
+
+  // 1) Relative time: "2 minute baad", "1 min mein", "30 sec baad", "1 ghante baad"
+  const relMatch = raw.match(
+    /(?:abhi\s+)?(\d{1,3})\s*(sec|secs|second|seconds|min|mins|minute|minutes|minit|ghanta|ghante|hour|hours|hr|hrs)\s*(?:ke\s*)?(baad|bad|mein|me|after)\b/i
+  );
+
+  // 2) Clock time: "subah 7 baje", "12:12 par", "7:30 pm", "shaam 6:30 ko"
+  const timeMatch = !relMatch
+    ? raw.match(
+        /(?:(?:roz|daily|har\s*roz|everyday|kal|aaj)\s+)*(?:(subah|subhe|subha|savere|morning|dopahar|afternoon|shaam|sham|evening|raat|rat|night)\s+(?:ke|ko)?\s*)?(?:(\d{1,2}):(\d{2})\s*(am|pm|baje|bhje|bje|bajey|par|pe|pr|ko)?|(\d{1,2})\s*(am|pm|baje|bhje|bje|bajey))(?:\s*(subah|subhe|subha|morning|shaam|sham|evening|raat|rat|night))?(?:\s*(?:par|pe|pr|ko))?/i
+      )
+    : null;
+
+  if (relMatch) {
+    const amount = Number(relMatch[1]);
+    const unit = relMatch[2].toLowerCase();
+    if (Number.isNaN(amount) || amount <= 0) return null;
+    const multMs = unit.startsWith('sec') ? 1000 : unit.startsWith('g') || unit.startsWith('h') ? 3600_000 : 60_000;
+    sendAtMs = Date.now() + amount * multMs;
+    const targetIst = new Date(sendAtMs + IST_OFFSET_MS);
+    const hh12 = targetIst.getUTCHours() % 12 || 12;
+    const mmStr = String(targetIst.getUTCMinutes()).padStart(2, '0');
+    const ampm = targetIst.getUTCHours() >= 12 ? 'PM' : 'AM';
+    sendAtLabel = `${String(hh12).padStart(2, '0')}:${mmStr} ${ampm} IST (in ${amount} ${relMatch[2]})`;
+    matchedTimeStr = relMatch[0];
+  } else if (timeMatch) {
+    const hourRaw = Number(timeMatch[2] ?? timeMatch[5]);
+    const minute = timeMatch[3] ? Number(timeMatch[3]) : 0;
+    if (Number.isNaN(hourRaw) || hourRaw < 0 || hourRaw > 23 || minute < 0 || minute > 59) return null;
+    const periodHint = [timeMatch[1] || '', timeMatch[4] || '', timeMatch[6] || '', timeMatch[7] || ''].join(' ').trim();
+    const forceTomorrow = /\bkal\b|\btomorrow\b/i.test(lower);
+    recurringDaily = /\b(roz|rozz|daily|har\s*roz|har\s*din|everyday)\b/i.test(lower);
+    const computed = computeNextIstTimestamp(hourRaw, minute, periodHint, forceTomorrow);
+    sendAtMs = computed.sendAtMs;
+    sendAtLabel = computed.sendAtLabel;
+    matchedTimeStr = timeMatch[0];
+  } else {
+    return null;
+  }
 
   // Strip time phrase and scheduling prefixes to isolate "<recipient> ko <message>..."
   let rest = raw
-    .replace(timeMatch[0], ' ')
+    .replace(matchedTimeStr, ' ')
     .replace(/\b(roz|rozz|daily|har\s*roz|har\s*din|everyday|kal|aaj|tomorrow|today)\b/gi, ' ')
     .replace(/\b(whatsapp|whatsaap|watsapp)\s*(?:par|pe|pr|per|on)?\b/gi, ' ')
     .replace(/\b(schedule\s*(?:kar|kr)?\s*(?:do|de|dena)?)\b/gi, ' ')
