@@ -481,6 +481,20 @@ function initSchema(db: DatabaseSync): void {
       acknowledged INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS jarvis_scheduled_whatsapp (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      recipient TEXT NOT NULL,
+      message TEXT NOT NULL,
+      send_at_ms INTEGER NOT NULL,
+      send_at_label TEXT NOT NULL,
+      recurring_daily INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending',
+      last_error TEXT NOT NULL DEFAULT '',
+      sent_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_jarvis_scheduled_wa_due ON jarvis_scheduled_whatsapp(status, send_at_ms);
     CREATE TABLE IF NOT EXISTS jarvis_device_locations (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       device_id TEXT NOT NULL,

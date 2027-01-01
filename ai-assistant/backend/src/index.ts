@@ -19,6 +19,7 @@ import { jarvisRouter } from './routes/jarvis.js';
 import { personalWhatsAppRouter } from './routes/personalWhatsApp.js';
 import { videoStudioRouter } from './routes/videoStudio.js';
 import { initSavedWhatsAppSessions } from './services/jarvis/whatsappBridge.js';
+import { startWhatsAppScheduler } from './services/jarvis/whatsappScheduler.js';
 
 export function createApp() {
   getDb(); // Initialize schema + seeds on boot
@@ -104,5 +105,6 @@ if (process.argv[1] && process.argv[1].endsWith('index.js') || process.argv[1]?.
   app.listen(env.port, () => {
     console.log(`[AURA AI Backend] Listening on http://127.0.0.1:${env.port}`);
     initSavedWhatsAppSessions();
+    startWhatsAppScheduler();
   });
 }

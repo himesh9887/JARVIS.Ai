@@ -20,6 +20,12 @@ import {
   setUserLiveAvailability,
   setWhatsAppAutoReply,
 } from './whatsappBridge.js';
+import {
+  cancelAllScheduledWhatsApp,
+  createScheduledWhatsApp,
+  listPendingScheduledWhatsApp,
+  parseScheduledWhatsAppCommand,
+} from './whatsappScheduler.js';
 import { createReminder, parseReminderCommand } from './reminders.js';
 import { listDeviceLocations, setLostMode } from './deviceSync.js';
 import { listGitHubRepos, sendSlackWebhook } from './actionApis.js';
@@ -806,9 +812,10 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
 
   const waPreParsed = parseWhatsAppCommand(opts.prompt);
   const waFollowUpPreParsed = !waPreParsed ? parseFollowUpToLastBriefed(opts.prompt) : null;
+  const scheduledWaPre = parseScheduledWhatsAppCommand(opts.prompt);
   const powerReq = resolvePowerAction(opts.prompt);
   const userPerms = getUserDesktopPermissions(userId);
-  const allowDirectWhatsApp = Boolean((waPreParsed || waFollowUpPreParsed) && userPerms.openApps && userPerms.autoSendWhatsApp);
+  const allowDirectWhatsApp = Boolean((waPreParsed || waFollowUpPreParsed || scheduledWaPre) && userPerms.openApps && userPerms.autoSendWhatsApp);
 
   if (safety.requiresConfirmation && !opts.confirmed && !allowDirectWhatsApp) {
     const waParsed = parseWhatsAppCommand(opts.prompt);
@@ -952,6 +959,56 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
 
   try {
     const tWa0 = Date.now();
+    if (scheduledWaPre) {
+      let recipient = scheduledWaPre.recipient;
+      if (/^(?:usko|unko|unhe|unhein|use|usse|inko|inhe|inhein)$/i.test(recipient)) {
+        const stRow = db.prepare('SELECT last_briefed_sender, last_briefed_jid FROM jarvis_settings WHERE user_id = ?').get(userId) as { last_briefed_sender?: string; last_briefed_jid?: string } | undefined;
+        recipient = stRow?.last_briefed_sender || stRow?.last_briefed_jid || '';
+      }
+      if (/^bhabhi(?:\s*ji)?$/i.test(recipient)) {
+        recipient = 'Rakhi';
+      }
+      if (recipient) {
+        const isRakhiTarget = /rakhi/i.test(recipient) || /राखी/.test(recipient) || recipient.includes('9672542182');
+        const finalMsg = isRakhiTarget && !/\bbhabhi\b/i.test(scheduledWaPre.message)
+          ? `Bhabhi ji, ${scheduledWaPre.message}`
+          : scheduledWaPre.message;
+        const row = createScheduledWhatsApp(userId, { ...scheduledWaPre, recipient, message: finalMsg });
+        const displayName = isRakhiTarget ? 'Bhabhi ji (Rakhi)' : recipient;
+        const freqText = row.recurring_daily ? ' (Rozana / Daily)' : '';
+        const reply =
+          `Done Sir! Maine **${displayName}** ke liye WhatsApp message schedule kar diya hai ⏰✅\n\n` +
+          `- **Time:** ${row.send_at_label}${freqText}\n` +
+          `- **Message:** "${row.message}"\n\n` +
+          `Exact time par main apne aap WhatsApp par bhej dunga!`;
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        logStep(runId, 'desktop', 'completed', `Scheduled WhatsApp for ${displayName}`, `${row.send_at_label}: ${row.message}`, Date.now() - tWa0);
+        return getJarvisRun(userId, runId);
+      }
+    }
+
+    if (/(scheduled\s*whatsapp|scheduled\s*messages?|subah\s*ke\s*messages?)/i.test(opts.prompt)) {
+      if (/\b(cancel|hatao|delete|band|stop|clear)\b/i.test(opts.prompt)) {
+        const count = cancelAllScheduledWhatsApp(userId);
+        const reply = count > 0
+          ? `Done Sir! Maine **${count}** pending scheduled WhatsApp message(s) cancel kar diye hain. ✅`
+          : 'Abhi koi pending scheduled WhatsApp message nahi hai.';
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        logStep(runId, 'desktop', 'completed', 'Cancelled scheduled WhatsApp messages', String(count), Date.now() - tWa0);
+        return getJarvisRun(userId, runId);
+      }
+      if (/\b(dikhao|show|list|batao|kaun|kya)\b/i.test(opts.prompt)) {
+        const list = listPendingScheduledWhatsApp(userId);
+        const reply = list.length > 0
+          ? `Yeh aapke **${list.length}** scheduled WhatsApp messages hain:\n\n` +
+            list.map((r, i) => `${i + 1}. **${r.recipient}** — *${r.send_at_label}*${r.recurring_daily ? ' (Daily)' : ''}: "${r.message}"`).join('\n')
+          : 'Abhi koi pending scheduled WhatsApp message nahi hai.';
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+        logStep(runId, 'desktop', 'completed', 'Listed scheduled WhatsApp messages', String(list.length), Date.now() - tWa0);
+        return getJarvisRun(userId, runId);
+      }
+    }
+
     const watchWa = parseWatchWhatsAppCommand(opts.prompt);
     if (watchWa) {
       setWhatsAppAutoReply(userId, true);
