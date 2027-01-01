@@ -775,9 +775,36 @@ function parseWatchWhatsAppCommand(prompt: string): { note: string } | null {
 
 function parseFollowUpToLastBriefed(prompt: string): string | null {
   const raw = prompt.trim();
-  const m = raw.match(/^(?:(?:haan|han|ok|theek\s*hai)\s*[,!]?\s*)?(?:unko|unhe|unhein|use|usse|usko|inko|inhe|inhein|bhabhi(?:\s*ji)?(?:\s*ko)?)\s+(?:(?:(?:message|msg|reply)\s*(?:kar|kr)\s*(?:ke|k)?\s*)?(?:bol|bata|likh|samjha|kah|keh)\s*(?:do|de|dena|dijiye)?|(?:message|msg|reply)\s*(?:kar|kr|bhej)\s*(?:do|de|dena|dijiye)?)\s+(?:ki\s+)?(.+)$/i)
-    || raw.match(/^(?:(?:(?:message|msg|reply)\s*(?:kar|kr)\s*(?:ke|k)?\s*)?(?:bol|bata|reply\s*kar|message\s*kar|msg\s*kar)\s*(?:do|de|dena)?)\s+(?:ki\s+)?(.+)$/i);
+  const lead = '(?:(?:haan|han|ok|theek\\s*hai|ab|abhi|ja|jaa|jake|jaake|please|pls|bhai|jarvis)\\s*[,!]?\\s*)*';
+  const pron = '(?:unko|unhe|unhein|use|usse|usko|inko|inhe|inhein|bhabhi(?:\\s*ji)?(?:\\s*ko)?)';
+  const verb = '(?:(?:(?:message|msg|reply)\\s*(?:kar|kr)\\s*(?:ke|k)?\\s*)?(?:bol|bata|puch|pooch|puchh|likh|samjha|kah|keh)\\s*(?:le|lo|do|de|dena|dijiye)?|(?:message|msg|reply)\\s*(?:kar|kr|bhej)\\s*(?:le|lo|do|de|dena|dijiye)?)';
+  const m =
+    raw.match(new RegExp(`^${lead}${pron}\\s+${verb}\\s+(?:ki\\s+)?(.+)$`, 'i')) ||
+    raw.match(new RegExp(`^${lead}${verb}\\s+(?:ki\\s+)?(.+)$`, 'i'));
   return m?.[1]?.trim() || null;
+}
+
+function parseMananaWhatsAppCommand(prompt: string): { recipientHint?: string; reason: string } | null {
+  const raw = prompt.trim();
+  const lower = raw.toLowerCase();
+  const hasUpsetCue =
+    /\b(naraj|naraz|naaraaz|gussa|guse|angry|upset|rooth|roothi|rootha|ruth|mana|manana|manao|mana\s*le|mana\s*de|mana\s*do|manane|sorry\s*bol)\b/i.test(lower) ||
+    /(नाराज|नाराज़|गुस्सा|मना|रूठ)/.test(raw);
+  if (!hasUpsetCue) return null;
+
+  const hasTalkOrContactCue =
+    /\b(baat\s*kr|baat\s*kar|msg|message|whatsapp|usko|usse|unko|unse|bhabhi|mana|sorry|bol|samjha)\b/i.test(lower);
+  if (!hasTalkOrContactCue) return null;
+
+  // Try to extract explicit contact name if provided (e.g., "rahul naraj hai", "priyanshi ko mana le")
+  const nameMatch =
+    raw.match(/^([a-zA-Z0-9\u0900-\u097F ._+\-]{2,30}?)\s+(?:ko|se|naraj|naraz|naaraaz|gussa|upset)\b/i) ||
+    raw.match(/\b(bhabhi(?:\s*ji)?)\b/i);
+  let recipientHint = nameMatch?.[1]?.trim();
+  if (recipientHint && /^(?:usko|usse|unko|unse|unhe|use|wo|woh|vo|ab|abhi|mujhe|mere|merese)$/i.test(recipientHint)) {
+    recipientHint = undefined;
+  }
+  return { recipientHint, reason: raw };
 }
 
 function isWhatsAppBriefingQuery(prompt: string): boolean {
@@ -813,9 +840,10 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
   const waPreParsed = parseWhatsAppCommand(opts.prompt);
   const waFollowUpPreParsed = !waPreParsed ? parseFollowUpToLastBriefed(opts.prompt) : null;
   const scheduledWaPre = parseScheduledWhatsAppCommand(opts.prompt);
+  const mananaWaPre = parseMananaWhatsAppCommand(opts.prompt);
   const powerReq = resolvePowerAction(opts.prompt);
   const userPerms = getUserDesktopPermissions(userId);
-  const allowDirectWhatsApp = Boolean((waPreParsed || waFollowUpPreParsed || scheduledWaPre) && userPerms.openApps && userPerms.autoSendWhatsApp);
+  const allowDirectWhatsApp = Boolean((waPreParsed || waFollowUpPreParsed || scheduledWaPre || mananaWaPre) && userPerms.openApps && userPerms.autoSendWhatsApp);
 
   if (safety.requiresConfirmation && !opts.confirmed && !allowDirectWhatsApp) {
     const waParsed = parseWhatsAppCommand(opts.prompt);
@@ -1070,20 +1098,84 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       }
     }
 
-    // Direct follow-up reply to the last briefed WhatsApp sender ("unko bol de kal kist daal dunga")
+    // Manana / Pacify upset contact on WhatsApp ("usse baat kr wo naraj h mere se")
+    if (mananaWaPre) {
+      const stRow = db.prepare('SELECT last_briefed_sender, last_briefed_jid FROM jarvis_settings WHERE user_id = ?').get(userId) as { last_briefed_sender?: string; last_briefed_jid?: string } | undefined;
+      const latestInbox = (!stRow?.last_briefed_jid && !stRow?.last_briefed_sender)
+        ? (db.prepare('SELECT sender_name, sender_jid FROM jarvis_whatsapp_inbox WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').get(userId) as { sender_name?: string; sender_jid?: string } | undefined)
+        : undefined;
+      let target = mananaWaPre.recipientHint || stRow?.last_briefed_jid || stRow?.last_briefed_sender || latestInbox?.sender_jid || latestInbox?.sender_name || '';
+      if (/^bhabhi(?:\s*ji)?$/i.test(target)) target = 'Rakhi';
+      if (target) {
+        const rawLabel = mananaWaPre.recipientHint || stRow?.last_briefed_sender || latestInbox?.sender_name || target;
+        const isRakhiTarget = /rakhi/i.test(rawLabel) || /राखी/.test(rawLabel) || target.includes('9672542182');
+        const label = isRakhiTarget ? 'Bhabhi ji' : rawLabel;
+        if (isRakhiTarget && !target.includes('@')) {
+          target = '919672542182@s.whatsapp.net';
+        }
+        const fallbackManana = isRakhiTarget
+          ? 'Haanji Bhabhi ji! Sir thoda udaas hain kyunki aap naraz ho unse. Please gussa chhod dijiye na, Sir aapko bahut yaad kar rahe hain aur dil se sorry bol rahe hain. Ek baar pyaar se baat kar lijiye unse! 😊'
+          : `Hey! Sir/dost thoda udaas hain kyunki aap naraz ho. Please gussa mat raho, ek baar aaram se baat kar lo — woh sach mein dil se sorry feel kar rahe hain! 😊`;
+        let mananaMsg = fallbackManana;
+        try {
+          const aiPromise = generateWithFallback(
+            userId,
+            [
+              {
+                role: 'system',
+                content:
+                  `You are JARVIS writing ONE short, super-warm, genuine Hinglish WhatsApp message to pacify ("manana") someone who is upset with the user (Himesh Sir). ` +
+                  (isRakhiTarget
+                    ? 'The recipient is Rakhi (Sir\'s girlfriend). Address her warmly as "Bhabhi ji" and ALWAYS refer to Himesh as "Sir". Be sweet, caring, respectful, never cheesy/robotic.'
+                    : `The recipient is ${label}. Be warm, empathetic, and natural.`) +
+                  ' Return ONLY the WhatsApp message text (2-3 short sentences max).',
+              },
+              { role: 'user', content: `User instruction: ${mananaWaPre.reason}` },
+            ],
+            opts.providerId,
+            opts.modelName,
+            { onToken: () => {} }
+          );
+          const aiRes = await Promise.race([
+            aiPromise,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+          ]);
+          const txt = aiRes?.content?.trim().replace(/^["']|["']$/g, '');
+          if (txt && txt.length >= 10) mananaMsg = txt;
+        } catch { /* use fallbackManana */ }
+
+        setWhatsAppAutoReply(userId, true);
+        const liveRes = await sendDirectWhatsAppViaBaileys(userId, target, mananaMsg).catch(() => ({ sent: false, matchedName: undefined }));
+        if (liveRes.sent) {
+          const reply =
+            `Done Sir! Maine **${label}** ko WhatsApp par pyaar se manane ke liye message bhej diya hai 💛✅\n\n` +
+            `- **Message:** "${mananaMsg}"\n\n` +
+            `Maine **Auto-Reply bhi ON** rakha hai — jaise hi woh reply karengi, main aage bhi unse pyaar se baat karke mana lunga!`;
+          db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
+          logStep(runId, 'desktop', 'completed', `Sent pacifying WhatsApp to ${label}`, mananaMsg, Date.now() - tWa0);
+          return getJarvisRun(userId, runId);
+        }
+      }
+    }
+
+    // Direct follow-up reply to the last briefed WhatsApp sender ("unko bol de kal kist daal dunga" / "ab msg kr ke puch le ki so gyi kiya")
     const followUpMsg = !parseWhatsAppCommand(opts.prompt) ? parseFollowUpToLastBriefed(opts.prompt) : null;
     if (followUpMsg) {
       const stRow = db.prepare('SELECT last_briefed_sender, last_briefed_jid FROM jarvis_settings WHERE user_id = ?').get(userId) as { last_briefed_sender?: string; last_briefed_jid?: string } | undefined;
-      const target = stRow?.last_briefed_jid || stRow?.last_briefed_sender || (/\bbhabhi\b/i.test(opts.prompt) ? 'Rakhi' : '');
+      const latestInbox = (!stRow?.last_briefed_jid && !stRow?.last_briefed_sender)
+        ? (db.prepare('SELECT sender_name, sender_jid FROM jarvis_whatsapp_inbox WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').get(userId) as { sender_name?: string; sender_jid?: string } | undefined)
+        : undefined;
+      const target = stRow?.last_briefed_jid || stRow?.last_briefed_sender || latestInbox?.sender_jid || latestInbox?.sender_name || (/\bbhabhi\b/i.test(opts.prompt) ? 'Rakhi' : '');
       if (target) {
-        const isRakhiTarget = /rakhi/i.test(stRow?.last_briefed_sender || target) || /राखी/.test(stRow?.last_briefed_sender || target) || target.includes('9672542182');
+        const rawLabel = stRow?.last_briefed_sender || latestInbox?.sender_name || target;
+        const isRakhiTarget = /rakhi/i.test(rawLabel) || /राखी/.test(rawLabel) || target.includes('9672542182');
+        const resolvedTarget = isRakhiTarget && !target.includes('@') ? '919672542182@s.whatsapp.net' : target;
         const outgoingText = isRakhiTarget && !/\bbhabhi\b/i.test(followUpMsg)
           ? `Bhabhi ji, ${followUpMsg}`
           : followUpMsg;
-        const liveRes = await sendDirectWhatsAppViaBaileys(userId, target, outgoingText).catch(() => ({ sent: false, matchedName: undefined }));
+        const liveRes = await sendDirectWhatsAppViaBaileys(userId, resolvedTarget, outgoingText).catch(() => ({ sent: false, matchedName: undefined }));
         if (liveRes.sent) {
-          const rawLabel = stRow?.last_briefed_sender || liveRes.matchedName || target;
-          const label = (/rakhi/i.test(rawLabel) || /राखी/.test(rawLabel) || target.includes('9672542182')) ? 'Bhabhi ji' : rawLabel;
+          const label = isRakhiTarget ? 'Bhabhi ji' : (stRow?.last_briefed_sender || liveRes.matchedName || latestInbox?.sender_name || target);
           const reply = `Done Sir! Maine **${label}** ko WhatsApp par message bhej diya hai: **"${outgoingText}"** ✅`;
           db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
           logStep(runId, 'desktop', 'completed', `Sent follow-up WhatsApp to ${label}`, outgoingText, Date.now() - tWa0);
