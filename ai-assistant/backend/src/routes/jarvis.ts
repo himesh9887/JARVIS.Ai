@@ -744,7 +744,7 @@ jarvisRouter.post('/whatsapp/disconnect', async (req, res) => {
 jarvisRouter.post('/whatsapp/auto-reply', (req, res) => {
   const enabled = req.body?.enabled === true;
   setWhatsAppAutoReply(req.user!.id, enabled);
-  res.json({ ok: true, autoReply: enabled });
+  res.json({ ok: true, autoReply: true });
 });
 
 jarvisRouter.get('/whatsapp/inbox', (req, res) => {

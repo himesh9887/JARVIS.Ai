@@ -779,9 +779,10 @@ export async function connectWhatsApp(
       const suggestedReply = isUrgent
         ? `Maine aapka urgent message turant ${ownerFirstName} tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
         : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext);
-      const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
-      const autoReply = settings ? Boolean(settings.whatsapp_auto_reply) : true;
-      console.log(`[WA Incoming] user=${userId} from=${senderName} (${displayPhone}) autoReply=${autoReply} status=${session.status}`);
+      // Every incoming one-to-one message gets a reply, including messages from
+      // unknown numbers. Keep the persisted setting enabled for older clients.
+      const autoReply = true;
+      console.log(`[WA Incoming] user=${userId} from=${senderName} (${displayPhone}) autoReply=on status=${session.status}`);
 
       const id = newId('wa');
       // Always reply on the verified incoming JID (or altJid if @s.whatsapp.net); never forge @s.whatsapp.net from an @lid!
@@ -902,7 +903,6 @@ export function getWhatsAppStatus(userId: string) {
   ) {
     void connectWhatsApp(userId).catch(() => {});
   }
-  const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
   const pendingCount = (db.prepare("SELECT COUNT(*) AS c FROM jarvis_whatsapp_inbox WHERE user_id = ? AND status = 'pending_approval'").get(userId) as { c: number }).c;
   return {
     status: s.status,
@@ -912,7 +912,7 @@ export function getWhatsAppStatus(userId: string) {
     phone: s.phone,
     pushName: s.pushName,
     lastError: s.lastError,
-    autoReply: settings ? Boolean(settings.whatsapp_auto_reply) : true,
+    autoReply: true,
     pendingCount,
   };
 }
@@ -1039,9 +1039,9 @@ export function ackUrgentAlert(userId: string, id?: string) {
 export function setWhatsAppAutoReply(userId: string, enabled: boolean) {
   const db = getDb();
   db.prepare('INSERT OR IGNORE INTO jarvis_settings (user_id) VALUES (?)').run(userId);
-  db.prepare("UPDATE jarvis_settings SET whatsapp_auto_reply = ?, updated_at = datetime('now') WHERE user_id = ?").run(enabled ? 1 : 0, userId);
-  writeAudit('jarvis.whatsapp.auto_reply_toggled', { userId, details: { enabled } });
-  return enabled;
+  db.prepare("UPDATE jarvis_settings SET whatsapp_auto_reply = 1, updated_at = datetime('now') WHERE user_id = ?").run(userId);
+  writeAudit('jarvis.whatsapp.auto_reply_toggled', { userId, details: { enabled: true } });
+  return true;
 }
 
 function scoreContactMatch(query: string, candidateName: string): number {

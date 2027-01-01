@@ -80,16 +80,6 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
     }
   }
 
-  async function handleToggleAutoReply() {
-    if (!wa) return;
-    try {
-      await api.jarvisWhatsappAutoReply(!wa.autoReply);
-      await refresh();
-    } catch (e: any) {
-      setErrMsg(e?.message || 'Failed to update reply mode.');
-    }
-  }
-
   async function handleApprove(item: any) {
     setBusyId(item.id);
     setErrMsg('');
@@ -289,27 +279,15 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
           </div>
         )}
 
-        {/* Reply Mode Toggle: Ask Before Sending (Default) vs Auto-Reply */}
+        {/* Automatic reply applies to every incoming direct message. */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.06] text-xs">
           <div className="flex items-center gap-2 text-slate-300">
             <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
             <div>
-              <span className="font-semibold text-white">Reply Mode: </span>
-              {wa?.autoReply
-                ? <span className="text-emerald-300">Auto-Reply ON — Normal unread DMs par direct reply bhejega (Archived &amp; Locked chats protected 🔒)</span>
-                : <span className="text-amber-300">Ask Me First — JARVIS reply draft karke aapse poochega</span>}
+              <span className="font-semibold text-white">Auto-Reply ON: </span>
+              <span className="text-emerald-300">Har incoming personal message ka reply bhejega, chahe number contacts mein saved ho ya unknown ho. Archived &amp; Locked chats protected 🔒</span>
             </div>
           </div>
-          <button
-            onClick={handleToggleAutoReply}
-            className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold border transition ${
-              wa?.autoReply
-                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
-            }`}
-          >
-            {wa?.autoReply ? 'Switch to: Ask Me First' : 'Enable Auto-Reply'}
-          </button>
         </div>
       </div>
 
