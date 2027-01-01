@@ -90,7 +90,7 @@ function hasRegisteredCreds(authDir: string): boolean {
     const p = path.join(authDir, 'creds.json');
     if (!fs.existsSync(p)) return false;
     const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-    return Boolean(raw?.registered);
+    return Boolean(raw?.registered || raw?.me?.id);
   } catch {
     return false;
   }
@@ -103,7 +103,7 @@ function persistCredsBackup(userId: string, authDir: string): void {
     try { fs.chmodSync(p, 0o600); } catch { /* ignore on Windows */ }
     const text = fs.readFileSync(p, 'utf8');
     const parsed = JSON.parse(text);
-    if (!parsed?.registered) return;
+    if (!parsed?.registered && !parsed?.me?.id) return;
     getDb()
       .prepare(`
         INSERT INTO jarvis_wa_auth_store (user_id, creds_json, updated_at)
@@ -520,6 +520,7 @@ export async function connectWhatsApp(
       session.lastError = null;
       const rawId = sock.user?.id || '';
       session.phone = rawId ? rawId.split(':')[0].split('@')[0] : null;
+      try { await saveCreds(); } catch { /* ignore */ }
       persistCredsBackup(userId, authDir);
       try {
         getDb().prepare('INSERT OR IGNORE INTO jarvis_settings (user_id, whatsapp_auto_reply) VALUES (?, 1)').run(userId);
@@ -541,7 +542,7 @@ export async function connectWhatsApp(
         session.connectionState = 'LOGGED_OUT';
         session.reconnecting = false;
         session.lastError = `WhatsApp session logged out (code ${code}: ${reasonMsg}). Click Connect WhatsApp to relink.`;
-      } else if (hasRegisteredCreds(authDir)) {
+      } else if (hasRegisteredCreds(authDir) || code === DisconnectReason.restartRequired) {
         session.status = 'connecting';
         session.connectionState = 'TEMPORARILY_DISCONNECTED';
         session.lastError = `Temporary disconnect (code ${code || 'network'}: ${reasonMsg}). Auto-reconnecting...`;
