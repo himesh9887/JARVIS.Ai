@@ -683,7 +683,7 @@ export async function connectWhatsApp(
         ? `Maine aapka urgent message turant ${ownerFirstName} tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
         : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext);
       const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
-      const autoReply = Boolean(settings?.whatsapp_auto_reply);
+      const autoReply = settings ? Boolean(settings.whatsapp_auto_reply) : true;
 
       const id = newId('wa');
       if (autoReply && session.sock && session.status === 'connected') {
@@ -804,7 +804,7 @@ export function getWhatsAppStatus(userId: string) {
     phone: s.phone,
     pushName: s.pushName,
     lastError: s.lastError,
-    autoReply: Boolean(settings?.whatsapp_auto_reply),
+    autoReply: settings ? Boolean(settings.whatsapp_auto_reply) : true,
     pendingCount,
   };
 }

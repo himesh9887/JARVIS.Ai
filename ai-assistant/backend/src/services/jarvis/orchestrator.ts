@@ -735,8 +735,14 @@ export interface OrchestrateOptions {
 }
 
 function isReturnGreeting(prompt: string): boolean {
-  const clean = prompt.trim().toLowerCase().replace(/[!.,?]+$/g, '');
-  return /^(hi|hello|hey|hii|hiii|namaste|haan|han|haa|haan\s*bhai|main\s*aa\s*gaya|aa\s*gaya|main\s*uth\s*(?:chuka\s*hun|gaya)|uth\s*gaya|i\s*am\s*back|online\s*hoon|free\s*ho\s*gaya|batao|bata|kya\s*hua)$/i.test(clean);
+  const clean = prompt
+    .trim()
+    .toLowerCase()
+    .replace(/[!.,?]+$/g, '')
+    .replace(/\b(jarvis|zara|bhai|sir|bro|yaar)\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /^(hi+|hello+|hey+|namaste|good\s*morning|good\s*afternoon|good\s*evening|good\s*night|gm|ga|ge|haan|han|haa|haan\s*bhai|main\s*aa\s*gaya|aa\s*gaya|main\s*uth\s*(?:chuka\s*hun|gaya)|uth\s*gaya|i\s*am\s*back|online\s*hoon|free\s*ho\s*gaya|batao|bata|kya\s*hua)$/i.test(clean);
 }
 
 function parseWatchWhatsAppCommand(prompt: string): { note: string } | null {
