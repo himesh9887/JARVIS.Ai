@@ -17,6 +17,7 @@ import { adminRouter } from './routes/admin.js';
 import { voiceRouter } from './routes/voice.js';
 import { jarvisRouter } from './routes/jarvis.js';
 import { personalWhatsAppRouter } from './routes/personalWhatsApp.js';
+import { videoStudioRouter } from './routes/videoStudio.js';
 import { initSavedWhatsAppSessions } from './services/jarvis/whatsappBridge.js';
 
 export function createApp() {
@@ -42,8 +43,21 @@ export function createApp() {
   app.use(attachSession);
 
   // Rate limiting
-  app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false }));
-  app.use('/api/', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }));
+  app.use('/api/auth', rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many requests, please wait a minute and try again.' },
+    skip: (req) => req.path === '/me' || env.nodeEnv !== 'production',
+  }));
+  app.use('/api/', rateLimit({
+    windowMs: 60 * 1000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: (req) => req.originalUrl.startsWith('/api/video-studio'),
+  }));
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', service: 'aura-ai-backend', env: env.nodeEnv, build: 'wa-persistent-v2' });
@@ -58,6 +72,7 @@ export function createApp() {
   app.use('/api/voice', voiceRouter);
   app.use('/api/jarvis', jarvisRouter);
   app.use('/api/jarvis/personal-whatsapp', personalWhatsAppRouter);
+  app.use('/api/video-studio', videoStudioRouter);
 
   // Serve built frontend in production (single-server cloud/Google deploy ready)
   const __dir = path.dirname(fileURLToPath(import.meta.url));

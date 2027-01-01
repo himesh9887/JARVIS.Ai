@@ -144,6 +144,7 @@ export type AppView =
   | 'voice'
   | 'coding'
   | 'images'
+  | 'video_studio'
   | 'library'
   | 'research'
   | 'data'

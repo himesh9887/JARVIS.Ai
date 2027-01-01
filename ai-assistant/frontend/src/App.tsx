@@ -3,7 +3,7 @@ import {
   Sparkles, Plus, Search, MessageSquare, Bookmark, FolderOpen, Play, Image as ImageIcon,
   Brain, Shield, Settings, LogOut, Send, Square, Globe, Paperclip, Mic, Sun, Moon,
   Copy, ThumbsUp, ThumbsDown, Volume2, Trash2, Download, Menu, X, RotateCcw,
-  Radio, Code2, BarChart3, CalendarCheck, GraduationCap, FolderPlus, Share2, Pencil, FileText, Cpu, Youtube, History, Eye, User as UserIcon,
+  Radio, Code2, BarChart3, CalendarCheck, GraduationCap, FolderPlus, Share2, Pencil, FileText, Cpu, Youtube, History, Eye, User as UserIcon, Film,
 } from 'lucide-react';
 import { api, streamChat, synthesizeTts } from './services/api';
 import { speakWithBrowserVoice } from './utils/browserVoice';
@@ -19,6 +19,7 @@ import ResearchView from './components/ResearchView';
 import PersonalAssistantView from './components/PersonalAssistantView';
 import EducationView from './components/EducationView';
 import JarvisDashboard from './components/jarvis/JarvisDashboard';
+import VideoEditorStudio from './components/studio/VideoEditorStudio';
 import ProfileView from './components/ProfileView';
 import { LibraryPanel, AgentsPanel, ImagesPanel, MemoryPanel, ProjectsPanel, SettingsPanel } from './components/WorkspacePanels';
 
@@ -645,7 +646,38 @@ export default function App() {
   }
 
   if (!authReady) {
-    return <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-400 text-sm">Loading AURA AI...</div>;
+    return (
+      <div className="relative min-h-[100dvh] w-full overflow-hidden bg-[#050811] text-white flex flex-col items-center justify-center px-6">
+        {/* Ambient animated liquid-glass glow */}
+        <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-72 h-72 sm:w-96 sm:h-96 rounded-full bg-cyan-500/20 blur-3xl animate-pulse" />
+        <div className="pointer-events-none absolute -bottom-24 left-1/2 -translate-x-1/2 w-72 h-72 sm:w-96 sm:h-96 rounded-full bg-indigo-500/20 blur-3xl animate-pulse" />
+
+        {/* Orbital HUD Core */}
+        <div className="relative w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center mb-6">
+          <div className="absolute inset-0 rounded-full border-2 border-cyan-400/25 border-t-cyan-400 border-r-indigo-400 animate-spin" style={{ animationDuration: '2.2s' }} />
+          <div className="absolute inset-2.5 rounded-full border border-indigo-400/30 border-b-cyan-300 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '3.4s' }} />
+          <div className="absolute inset-5 rounded-full bg-gradient-to-br from-cyan-500/25 to-indigo-500/25 backdrop-blur-xl border border-white/15 shadow-[0_0_35px_rgba(34,211,238,0.35)] flex items-center justify-center animate-pulse">
+            <Cpu className="w-8 h-8 sm:w-9 sm:h-9 text-cyan-300" />
+          </div>
+        </div>
+
+        {/* Title & Animated Dots */}
+        <div className="relative z-10 text-center space-y-2.5">
+          <div className="text-lg sm:text-xl font-extrabold tracking-widest bg-gradient-to-r from-cyan-300 via-white to-indigo-300 bg-clip-text text-transparent">
+            AURA AI · J.A.R.V.I.S.
+          </div>
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] backdrop-blur-md px-4 py-1.5 text-xs text-cyan-200/90">
+            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+            <span>Initializing Neural Core</span>
+            <span className="flex gap-1 ml-1">
+              <span className="w-1 h-1 rounded-full bg-cyan-300 animate-bounce" style={{ animationDelay: '0ms' }} />
+              <span className="w-1 h-1 rounded-full bg-cyan-300 animate-bounce" style={{ animationDelay: '150ms' }} />
+              <span className="w-1 h-1 rounded-full bg-cyan-300 animate-bounce" style={{ animationDelay: '300ms' }} />
+            </span>
+          </div>
+        </div>
+      </div>
+    );
   }
   if (!user) return (
     <AuthView
@@ -776,6 +808,7 @@ export default function App() {
           {navBtn('voice', 'Voice Assistant', Radio)}
           {navBtn('coding', 'Coding Assistant', Code2)}
           {navBtn('images', 'Image Studio', ImageIcon)}
+          {navBtn('video_studio', 'Creative Studio · Video AI', Film)}
           {navBtn('library', 'Document Library', FolderOpen)}
           {navBtn('research', 'Web Research', Globe)}
           {navBtn('data', 'Data Analysis', BarChart3)}
@@ -1085,6 +1118,7 @@ export default function App() {
             </div>
           </div>
         )}
+        {view === 'video_studio' && <VideoEditorStudio />}
         {view === 'admin' && <AdminView />}
         {view === 'profile' && (
           <ProfileView

@@ -648,8 +648,10 @@ export default function JarvisDashboard({
       loadAll();
 
       // Execute real client-side browser action (separate tab OR background YouTube player!)
-      const action = run.client_action;
-      if (action?.type === 'open_tab' && action.url) {
+      const action = run.client_action as any;
+      if (action?.type === 'open_view' && action.view && onNavigate) {
+        onNavigate(action.view as AppView);
+      } else if (action?.type === 'open_tab' && action.url) {
         openUrlSafe(action.url, action.label);
       } else if (action?.type === 'play_youtube' && action.videoId && action.embedUrl) {
         onPlayMedia?.({

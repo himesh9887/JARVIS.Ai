@@ -11,3 +11,7 @@ backend/data/
 .whatsapp-auth/
 desktop-agent/.agent-token
 desktop-agent/permissions.json
+video-engine/.venv/
+video-engine/VideoProjects/
+video-engine/__pycache__/
+video-engine/preferences.json

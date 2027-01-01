@@ -1165,6 +1165,13 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
         return getJarvisRun(userId, runId);
       }
 
+      if (/\b(video\s*studio|video\s*editor|edit\s*(?:my\s*)?video|reel\s*editor)\b/i.test(opts.prompt) || /वीडियो\s*(?:स्टूडियो|एडिटर|एडिट)/.test(opts.prompt)) {
+        const reply = 'Opening **Creative Studio · AI Video Editor**! Yahan aap video + demo reel upload karke 3D, slow-mo, captions, color grading aur music edit kar sakte hain.';
+        db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, confirmation_payload_json = ?, ended_at = datetime('now') WHERE id = ?")
+          .run(reply, JSON.stringify({ client_action: { type: 'open_view', view: 'video_studio' } }), runId);
+        return getJarvisRun(userId, runId);
+      }
+
       if (/\b(screen\s*share|share\s*(?:my\s*)?screen|screen\s*watch)\b/i.test(opts.prompt) || /स्क्रीन\s*(?:शेयर|वॉच)/.test(opts.prompt)) {
         const stop = /\b(stop|off|band|close)\b/i.test(opts.prompt) || /बंद|रोक/.test(opts.prompt);
         const autoReturn = /\b(back|return|tab|focus|jarvis\s*par|nazar|activity|control)\b/i.test(opts.prompt) || /वापस|टैब|नजर|एक्टिविटी/.test(opts.prompt);

@@ -345,6 +345,85 @@ export const api = {
     json<{ ok: boolean; lostMode: boolean }>('/api/jarvis/devices/location', opts('POST', payload)),
   voiceTranscribe: (audioBase64: string, mimeType = 'audio/webm', language = 'hi') =>
     json<{ ok: boolean; provider: string; text: string }>('/api/voice/transcribe', opts('POST', { audioBase64, mimeType, language })),
+  videoStudioHealth: () => json<any>('/api/video-studio/health'),
+  videoStudioHardware: () => json<any>('/api/video-studio/hardware'),
+  videoStudioPreferences: () => json<any>('/api/video-studio/preferences'),
+  videoStudioSavePreferences: (updates: Record<string, unknown>, category?: string) =>
+    json<any>('/api/video-studio/preferences', opts('POST', { updates, category })),
+  videoStudioProjects: () => json<{ projects: any[] }>('/api/video-studio/projects'),
+  videoStudioProject: (id: string) => json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}`),
+  videoStudioDeleteProject: (id: string) => json<any>(`/api/video-studio/projects/${encodeURIComponent(id)}`, opts('DELETE')),
+  videoStudioImport: async (file: File, name = '') => {
+    const form = new FormData();
+    form.append('name', name);
+    form.append('file', file);
+    const resp = await fetch(`${API_BASE}/api/video-studio/projects/import`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data?.error || data?.detail || 'Video import failed');
+    return data as { project: any };
+  },
+  videoStudioUploadReference: async (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/reference`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data?.error || data?.detail || 'Reference reel upload failed');
+    return data as { project: any };
+  },
+  videoStudioUploadAudio: async (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/audio`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data?.error || data?.detail || 'Audio upload failed');
+    return data as { project: any };
+  },
+  videoStudioDirector: (id: string, category?: string, intensity: 'minimal' | 'balanced' | 'dynamic' = 'balanced') =>
+    json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/director`, opts('POST', { category, intensity })),
+  videoStudioUploadBroll: async (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/broll`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data?.error || data?.detail || 'B-Roll upload failed');
+    return data as { project: any };
+  },
+  videoStudioSuggestDemos: (id: string, mute_original = true) =>
+    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/suggest-demos`, opts('POST', { mute_original })),
+  videoStudioApplyConcept: (id: string, concept_id: string, mute_original = true) =>
+    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/apply-concept`, opts('POST', { concept_id, mute_original })),
+  videoStudioStartEdit: (id: string, payload: { prompt: string; style?: string; platform?: string; duration_sec?: number; mute_original?: boolean; color_preset?: string; content_mode?: string }) =>
+    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/edit`, opts('POST', payload)),
+  videoStudioFeedback: (id: string, feedback: string) =>
+    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/feedback`, opts('POST', { feedback })),
+  videoStudioUndo: (id: string) =>
+    json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/undo`, opts('POST')),
+  videoStudioRedo: (id: string) =>
+    json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/redo`, opts('POST')),
+  videoStudioSaveSubtitles: (id: string, segments: any[]) =>
+    json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/subtitles`, opts('POST', { segments })),
+  videoStudioExport: (id: string, payload: { resolution?: string; fps?: number; bitrate_kbps?: number; format?: string; video_codec?: string }) =>
+    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/export`, opts('POST', payload)),
+  videoStudioJob: (jobId: string) => json<{ job: any }>(`/api/video-studio/jobs/${encodeURIComponent(jobId)}`),
+  videoStudioCancelJob: (jobId: string) => json<{ job: any }>(`/api/video-studio/jobs/${encodeURIComponent(jobId)}/cancel`, opts('POST')),
+  videoStudioMediaUrl: (projectId: string, folder: 'source' | 'assets' | 'previews' | 'exports' | 'thumbnails' | 'transcripts', filename: string) =>
+    `${API_BASE}/api/video-studio/projects/${encodeURIComponent(projectId)}/media/${folder}/${encodeURIComponent(filename)}`,
 };
 
 export interface AudioStreamResult {
