@@ -781,15 +781,19 @@ export async function connectWhatsApp(
       console.log(`[WA Incoming] user=${userId} from=${senderName} (${displayPhone}) autoReply=${autoReply} status=${session.status}`);
 
       const id = newId('wa');
-      if (autoReply && session.sock && session.status === 'connected') {
+      const replyTarget =
+        altJid && altJid.endsWith('@s.whatsapp.net')
+          ? altJid
+          : senderPhone
+            ? `${senderPhone}@s.whatsapp.net`
+            : jid;
+      if (autoReply && session.sock && (session.status === 'connected' || Boolean(session.sock?.user?.id))) {
         try {
           try {
-            await session.sock.sendMessage(jid, { text: suggestedReply });
+            await session.sock.sendMessage(replyTarget, { text: suggestedReply });
           } catch (primaryErr) {
-            if (altJid && altJid !== jid) {
-              await session.sock.sendMessage(altJid, { text: suggestedReply });
-            } else if (senderPhone && !jid.endsWith('@s.whatsapp.net')) {
-              await session.sock.sendMessage(`${senderPhone}@s.whatsapp.net`, { text: suggestedReply });
+            if (replyTarget !== jid) {
+              await session.sock.sendMessage(jid, { text: suggestedReply });
             } else {
               throw primaryErr;
             }
