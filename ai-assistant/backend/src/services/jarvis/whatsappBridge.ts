@@ -272,7 +272,7 @@ export function detectSenderRelationship(senderName: string, incomingText: strin
   return 'NEUTRAL_AUTO: Check name/tone carefully — if male friend/peer, casual "yaar" / "bhai" / "dost" is great; if female friend use polite warm tone (never "bhai"); if elder or unclear keep it respectful with "aap" / "ji" and never use personal name rudely.';
 }
 
-const AI_AUTO_REPLY_TIMEOUT_MS = 1400;
+const AI_AUTO_REPLY_TIMEOUT_MS = 3500;
 
 export function buildInstantFallbackReply(
   senderName: string,
@@ -282,21 +282,55 @@ export function buildInstantFallbackReply(
 ): string {
   const rel = detectSenderRelationship(senderName, incomingText);
   const trimmed = incomingText.trim();
+  const lower = trimmed.toLowerCase();
+  const isElderOrFormal = rel.startsWith('FAMILY_ELDER') || rel.startsWith('ELDER_BROTHER') || rel.startsWith('FORMAL_RESPECT');
   const isGreeting = /^(hi+|hello+|hey+|hlo+|hy+|namaste|namaskar|salam|assalam|good\s*(morning|afternoon|evening|night)|kaise\s*ho|kya\s*haal|how\s*are\s*you|aur\s*batao|sun|oye|\?+)[!.,?\s]*$/i.test(trimmed);
+  const isComedy = /(😂|🤣|😹|haha+|hehe+|lol+|lmao|rofl|mazaak|mazak|joke|pagal|kamina|kamine|hasaa|funny|reel)/i.test(trimmed);
+  const isEmotional = /(😢|😭|😔|💔|sad|udaas|dukh|dukhi|tension|stress|pareshan|rona|hurt|akela|lonely|bura\s*laga|depress|thak\s*gaya|problem\s*mein)/i.test(lower);
+  const isGoodNews = /(🎉|🥳|🎂|congrats|congratulations|badhai|happy\s*birthday|bday|pass\s*ho\s*gaya|job\s*lag|selected|jeet\s*gaya)/i.test(lower);
 
   if (liveAvail.busy) {
     const busyNote = liveAvail.note || 'abhi kaam mein busy hoon';
-    if (rel.startsWith('FAMILY_ELDER') || rel.startsWith('ELDER_BROTHER') || rel.startsWith('FORMAL_RESPECT')) {
+    if (isElderOrFormal) {
       return `Namaste ji! ${ownerName} abhi thoda busy hain (${busyNote}). Maine aapka message note kar liya hai, free hote hi wo aapse baat karenge.`;
     }
     return `Abhi thoda busy hoon (${busyNote}), maine aapka message note kar liya hai. Free hote hi baat karte hain!`;
   }
 
   if (trimmed === '[Voice/Audio message]') {
-    return 'Haanji, aapka voice message mil gaya hai! Abhi sun kar reply karta hoon, ya aap text mein bata sakte hain kya kaam hai?';
+    return isElderOrFormal
+      ? 'Namaste ji, aapka voice message mil gaya hai! Sun kar abhi reply karta hoon, ya aap text mein bata sakte hain kya kaam hai.'
+      : 'Haanji, aapka voice message mil gaya hai! Abhi sun kar reply karta hoon, ya aap text mein bata sakte hain kya kaam hai?';
   }
   if (trimmed === '[Photo]' || trimmed === '[Video]' || trimmed === '[Document]' || trimmed === '[Sticker]') {
     return 'Haanji, mil gaya! Bataiye iske baare mein kya baat karni hai?';
+  }
+
+  if (isEmotional) {
+    if (isElderOrFormal) {
+      return 'Arey, bilkul chinta mat kijiye ji — sab theek ho jayega. Batayein kya hua hai, main sun raha hoon.';
+    }
+    if (rel.startsWith('SISTER_OR_GIRL_CALLING_BHAIYA')) {
+      return 'Arey behna, kya hua? Bilkul tension mat le, main hoon na — bata kya baat hai!';
+    }
+    return 'Arey yaar, kya hua? Tension mat le bhai, main hoon na — khul ke bata kya baat hai.';
+  }
+
+  if (isGoodNews) {
+    if (isElderOrFormal) {
+      return 'Bahut bahut badhai ho ji! Sun kar bahut khushi hui!';
+    }
+    return 'Arey wah! Bahut bahut badhai yaar! Party toh banti hai ab!';
+  }
+
+  if (isComedy) {
+    if (isElderOrFormal) {
+      return 'Haha, bilkul sahi kaha ji aapne! Aur batayein kaise hain aap?';
+    }
+    if (rel.startsWith('SISTER_OR_GIRL_CALLING_BHAIYA')) {
+      return 'Haha bahut tez ho rahi hai tu behna! Chal bata ab kya kaam yaad aaya?';
+    }
+    return 'Haha sahi pakde bhai! Full comedy mood mein hai aaj — bata aur kya chal raha hai?';
   }
 
   if (isGreeting) {
@@ -315,7 +349,7 @@ export function buildInstantFallbackReply(
     return 'Haanji, hello! Bataiye kya kaam hai, kya baat karni hai?';
   }
 
-  if (rel.startsWith('FAMILY_ELDER') || rel.startsWith('ELDER_BROTHER') || rel.startsWith('FORMAL_RESPECT')) {
+  if (isElderOrFormal) {
     return 'Haanji, aapka message mil gaya hai. Batayein iske baare mein kya karna hai?';
   }
   return 'Haanji, message mil gaya! Bataiye kya kaam tha?';
@@ -991,6 +1025,8 @@ export function getWhatsAppStatus(userId: string) {
     void connectWhatsApp(userId).catch(() => {});
   }
   const pendingCount = (db.prepare("SELECT COUNT(*) AS c FROM jarvis_whatsapp_inbox WHERE user_id = ? AND status = 'pending_approval'").get(userId) as { c: number }).c;
+  const settingsRow = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
+  const autoReply = settingsRow ? Boolean(settingsRow.whatsapp_auto_reply) : true;
   return {
     status: s.status,
     connectionState: s.connectionState,
@@ -999,7 +1035,7 @@ export function getWhatsAppStatus(userId: string) {
     phone: s.phone,
     pushName: s.pushName,
     lastError: s.lastError,
-    autoReply: true,
+    autoReply,
     pendingCount,
   };
 }
@@ -1125,10 +1161,11 @@ export function ackUrgentAlert(userId: string, id?: string) {
 
 export function setWhatsAppAutoReply(userId: string, enabled: boolean) {
   const db = getDb();
-  db.prepare('INSERT OR IGNORE INTO jarvis_settings (user_id) VALUES (?)').run(userId);
-  db.prepare("UPDATE jarvis_settings SET whatsapp_auto_reply = 1, updated_at = datetime('now') WHERE user_id = ?").run(userId);
-  writeAudit('jarvis.whatsapp.auto_reply_toggled', { userId, details: { enabled: true } });
-  return true;
+  const val = enabled ? 1 : 0;
+  db.prepare('INSERT OR IGNORE INTO jarvis_settings (user_id, whatsapp_auto_reply) VALUES (?, ?)').run(userId, val);
+  db.prepare("UPDATE jarvis_settings SET whatsapp_auto_reply = ?, updated_at = datetime('now') WHERE user_id = ?").run(val, userId);
+  writeAudit('jarvis.whatsapp.auto_reply_toggled', { userId, details: { enabled } });
+  return enabled;
 }
 
 function scoreContactMatch(query: string, candidateName: string): number {
