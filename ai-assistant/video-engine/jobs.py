@@ -354,9 +354,13 @@ class JobManager:
 
             analysis = proj.get("analysis")
             if not analysis:
-                frames = analyze_frames_opencv(src_path) if media_info.get("has_video") else {}
-                scenes = detect_scenes(src_path, subdirs["thumbnails"], float(media_info.get("duration_sec") or 0.0)) if media_info.get("has_video") else []
-                silences = detect_silences(src_path) if media_info.get("has_audio") else []
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    fut_frames = pool.submit(analyze_frames_opencv, src_path) if media_info.get("has_video") else None
+                    fut_scenes = pool.submit(detect_scenes, src_path, subdirs["thumbnails"], float(media_info.get("duration_sec") or 0.0)) if media_info.get("has_video") else None
+                    fut_silences = pool.submit(detect_silences, src_path) if (media_info.get("has_audio") and not mute_original) else None
+                    frames = fut_frames.result() if fut_frames else {}
+                    scenes = fut_scenes.result() if fut_scenes else []
+                    silences = fut_silences.result() if fut_silences else []
                 analysis = {"frames": frames, "scenes": scenes, "silences": silences}
                 proj = self.load_project(project_id)
                 proj["analysis"] = analysis
@@ -364,7 +368,8 @@ class JobManager:
 
             self._check_cancelled(job_id)
             transcript = proj.get("transcript")
-            if (not transcript or transcript.get("error")) and media_info.get("has_audio"):
+            skip_whisper = bool(mute_original) or ("no caption" in prompt.lower()) or ("without caption" in prompt.lower())
+            if (not transcript or transcript.get("error")) and media_info.get("has_audio") and not skip_whisper:
                 self._append_log(project_id, job_id, f"Transcribing speech locally with Whisper ({hw['recommended_whisper_model']})...", progress=40, status="analysing")
                 lang_hint = "hi" if any(k in prompt.lower() for k in ("hindi", "hinglish", "हिंदी")) else ("en" if "english" in prompt.lower() else None)
                 transcript = transcribe_local_whisper(
