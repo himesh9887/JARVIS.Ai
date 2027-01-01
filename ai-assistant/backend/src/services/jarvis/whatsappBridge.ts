@@ -852,24 +852,19 @@ export async function connectWhatsApp(
       const suggestedReply = isUrgent
         ? `Maine aapka urgent message turant ${ownerFirstName} tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
         : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext);
-      // Every incoming one-to-one message gets a reply, including messages from
-      // unknown numbers. Keep the persisted setting enabled for older clients.
-      const autoReply = true;
-      console.log(`[WA Incoming] user=${userId} from=${senderName} (${displayPhone}) autoReply=on status=${session.status}`);
+      const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
+      const autoReply = settings ? Boolean(settings.whatsapp_auto_reply) : true;
+      console.log(`[WA Incoming] user=${userId} from=${senderName} (${displayPhone}) jid=${jid} altJid=${altJid} autoReply=${autoReply} status=${session.status}`);
 
       const id = newId('wa');
-      // Always reply on the verified incoming JID (or altJid if @s.whatsapp.net); never forge @s.whatsapp.net from an @lid!
-      const replyTarget =
-        altJid && altJid.endsWith('@s.whatsapp.net')
-          ? altJid
-          : jid;
       if (autoReply && session.sock && (session.status === 'connected' || Boolean(session.sock?.user?.id))) {
         try {
           try {
-            await session.sock.sendMessage(replyTarget, { text: suggestedReply });
+            // Reply first on exact incoming jid (active Signal session), then fallback to altJid / phone JID
+            await session.sock.sendMessage(jid, { text: suggestedReply });
           } catch (primaryErr) {
-            if (replyTarget !== jid) {
-              await session.sock.sendMessage(jid, { text: suggestedReply });
+            if (altJid && altJid !== jid) {
+              await session.sock.sendMessage(altJid, { text: suggestedReply });
             } else if (senderPhone && senderPhone.length >= 10 && senderPhone.length <= 13) {
               await session.sock.sendMessage(`${senderPhone}@s.whatsapp.net`, { text: suggestedReply });
             } else {
