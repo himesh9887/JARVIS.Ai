@@ -309,9 +309,12 @@ async function draftReplyForIncoming(
   } catch {
     const liveAvail = getUserLiveAvailability(userId);
     if (liveAvail.busy) {
-      return `Abhi busy hoon (${liveAvail.note || 'baad mein baat karta hoon'}). Free hote hi reply karta hoon!`;
+      return `Abhi thoda busy hoon (${liveAvail.note || 'kaam mein hoon'}), maine aapka message note kar liya hai. Free hote hi baat karte hain!`;
     }
-    return 'Hello! Message mil gaya, main thodi der me reply karta hoon.';
+    if (/^(hi+|hello+|hey+|hlo|namaste)[!.,?\s]*$/i.test(incomingText.trim())) {
+      return 'Haanji, hello! Bataiye kya kaam hai, kya baat karni hai?';
+    }
+    return 'Haanji, message mil gaya! Bataiye kya kaam tha?';
   }
 }
 
@@ -775,6 +778,7 @@ export async function connectWhatsApp(
         : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext);
       const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
       const autoReply = settings ? Boolean(settings.whatsapp_auto_reply) : true;
+      console.log(`[WA Incoming] user=${userId} from=${senderName} (${displayPhone}) autoReply=${autoReply} status=${session.status}`);
 
       const id = newId('wa');
       if (autoReply && session.sock && session.status === 'connected') {
