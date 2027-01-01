@@ -286,6 +286,7 @@ async function draftReplyForIncoming(
             `DETECTED RELATIONSHIP RULE (MUST FOLLOW): ${relationshipHint}\n` +
             availBlock +
             'MOOD, COMEDY & EMOTION MATCHING (Think & feel before replying!):\n' +
+            '- If the sender sends a short greeting ("hi", "hello", "hey", "hlo", "namaste", "?"): greet them warmly (matching their relationship tone) AND naturally ask what work/topic/question they have (e.g. "Haanji batao, kya kaam hai? Kya baat karni hai?" or for elders "Namaste! Bataiye kya kaam tha?").\n' +
             '- If the sender is joking, teasing, doing comedy/mazaak-masti (😂, haha, lol, memes, funny banter): reply with witty, fun, playful banter matching their energy (while still respecting elders!).\n' +
             '- If the sender is emotional, sad, stressed, upset, or sharing personal feelings: reply with genuine empathy, care, and comforting human warmth—never cold or robotic.\n' +
             '- If the sender shares good news / celebration / birthday: match their excitement warmly.\n' +
@@ -601,6 +602,65 @@ export async function connectWhatsApp(
     }
   });
 
+  sock.ev.on('call', async (calls: any[]) => {
+    try {
+      const db = getDb();
+      for (const call of calls || []) {
+        if (call?.status !== 'offer') continue;
+        const fromJid = String(call?.from || '');
+        if (!fromJid) continue;
+        const callerPhone = fromJid.endsWith('@s.whatsapp.net') ? fromJid.split('@')[0].split(':')[0] : '';
+        let callerName = callerPhone || fromJid.split('@')[0];
+        try {
+          const cRow = db
+            .prepare('SELECT name FROM jarvis_whatsapp_contacts WHERE user_id = ? AND (jid = ? OR phone = ?) LIMIT 1')
+            .get(userId, fromJid, callerPhone) as { name?: string } | undefined;
+          if (cRow?.name) callerName = cRow.name;
+        } catch { /* ignore */ }
+        const displayPhone = callerPhone ? `+${callerPhone}` : 'Number hidden';
+        const callType = call?.isVideo ? 'WhatsApp Video Call' : 'WhatsApp Voice Call';
+        const alertMsg = `📞 Incoming ${callType} from ${callerName} (${displayPhone})`;
+
+        db.prepare(`
+          INSERT INTO jarvis_urgent_alerts (id, user_id, sender_name, sender_phone, message)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(newId('urg'), userId, callerName, callerPhone, alertMsg);
+
+        db.prepare(`
+          INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, final_reply, status, replied_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'call_logged', datetime('now'))
+        `).run(newId('wa'), userId, `call_${call.id || Date.now()}`, fromJid, callerName, callerPhone, `[${callType}]`, '', '');
+
+        try {
+          const memId = newId('mem');
+          const memContent = `[MAIN] Missed/Incoming ${callType} from ${callerName} (${displayPhone})`;
+          db.prepare('INSERT INTO user_memory (id, user_id, content, category) VALUES (?, ?, ?, ?)').run(memId, userId, memContent, 'important_event');
+          void upsertMemoryToPinecone(userId, memId, memContent, 'important_event', new Date().toISOString());
+        } catch { /* ignore */ }
+
+        void callDesktopAgent(userId, '/system/urgent-ring', {
+          method: 'POST',
+          body: { sender: callerName, message: alertMsg },
+          timeoutMs: 4000,
+        }).catch(() => {});
+
+        const ownRaw = session.sock?.user?.id || '';
+        const ownPhone = ownRaw ? ownRaw.split(':')[0].split('@')[0] : '';
+        if (ownPhone && session.sock && session.status === 'connected') {
+          const selfJid = `${ownPhone}@s.whatsapp.net`;
+          if (selfJid !== fromJid) {
+            void session.sock.sendMessage(selfJid, {
+              text: `📞 *WHATSAPP CALL ALERT* 📞\n*From:* ${callerName} (${displayPhone})\n*Type:* ${callType}\n\nPlease check or call back!`,
+            }).catch(() => {});
+          }
+        }
+        writeAudit('jarvis.whatsapp.call_alert', { userId, resource: callerPhone || fromJid, details: { callerName, callType } });
+      }
+    } catch (callErr) {
+      console.error('[WA call event error]', callErr);
+    }
+  });
+
   sock.ev.on('messages.upsert', async (evt: any) => {
     const isNotify = evt?.type === 'notify';
     const isRecentAppend = evt?.type === 'append';
@@ -683,22 +743,25 @@ export async function connectWhatsApp(
         `).run(alertId, userId, senderName, senderPhone, alertMsg);
         writeAudit('jarvis.whatsapp.urgent_alert', { userId, resource: senderPhone || jid, details: { senderName, text: text.slice(0, 120) } });
 
-        if (isUrgent) {
+        if (isUrgent || isNote) {
           // 1. Ring Laptop speakers + Windows balloon notification via Desktop Agent
-          void callDesktopAgent(userId, '/system/urgent-ring', {
-            method: 'POST',
-            body: { sender: senderName, message: text },
-            timeoutMs: 4000,
-          }).catch(() => {});
+          if (isUrgent) {
+            void callDesktopAgent(userId, '/system/urgent-ring', {
+              method: 'POST',
+              body: { sender: senderName, message: text },
+              timeoutMs: 4000,
+            }).catch(() => {});
+          }
 
-          // 2. Send high-priority alert to the user's OWN WhatsApp so their phone rings even away from PC
+          // 2. Send alert to the user's OWN WhatsApp so their phone notifies/rings even away from PC
           const ownRaw = session.sock?.user?.id || '';
           const ownPhone = ownRaw ? ownRaw.split(':')[0].split('@')[0] : '';
           if (ownPhone && session.sock && session.status === 'connected') {
             const selfJid = `${ownPhone}@s.whatsapp.net`;
             if (selfJid !== jid) {
+              const header = isUrgent ? '🚨 *URGENT WHATSAPP ALERT* 🚨' : '📌 *IMPORTANT WHATSAPP NOTE* 📌';
               void session.sock.sendMessage(selfJid, {
-                text: `🚨 *URGENT WHATSAPP ALERT* 🚨\n*From:* ${senderName} (${displayPhone})\n*Message:* "${text}"\n\nPlease reply or call immediately!`,
+                text: `${header}\n*From:* ${senderName} (${displayPhone})\n*Message:* "${text}"\n\nMaine yeh note save kar liya hai.`,
               }).catch(() => {});
             }
           }
