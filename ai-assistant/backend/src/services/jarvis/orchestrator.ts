@@ -769,8 +769,8 @@ function parseWatchWhatsAppCommand(prompt: string): { note: string } | null {
 
 function parseFollowUpToLastBriefed(prompt: string): string | null {
   const raw = prompt.trim();
-  const m = raw.match(/^(?:(?:haan|han|ok|theek\s*hai)\s*[,!]?\s*)?(?:unko|unhe|use|usse|inko|inhe)\s+(?:bol\s*(?:do|de|dena)|bata\s*(?:do|de|dena)|message\s*kar\s*(?:do|de|dena)|reply\s*kar\s*(?:do|de|dena)|likh\s*(?:do|de))\s+(?:ki\s+)?(.+)$/i)
-    || raw.match(/^(?:bol\s*(?:do|de)|reply\s*kar\s*(?:do|de)|message\s*kar\s*(?:do|de))\s+(?:ki\s+)?(.+)$/i);
+  const m = raw.match(/^(?:(?:haan|han|ok|theek\s*hai)\s*[,!]?\s*)?(?:unko|unhe|unhein|use|usse|usko|inko|inhe|inhein|bhabhi(?:\s*ji)?(?:\s*ko)?)\s+(?:(?:(?:message|msg|reply)\s*(?:kar|kr)\s*(?:ke|k)?\s*)?(?:bol|bata|likh|samjha|kah|keh)\s*(?:do|de|dena|dijiye)?|(?:message|msg|reply)\s*(?:kar|kr|bhej)\s*(?:do|de|dena|dijiye)?)\s+(?:ki\s+)?(.+)$/i)
+    || raw.match(/^(?:(?:(?:message|msg|reply)\s*(?:kar|kr)\s*(?:ke|k)?\s*)?(?:bol|bata|reply\s*kar|message\s*kar|msg\s*kar)\s*(?:do|de|dena)?)\s+(?:ki\s+)?(.+)$/i);
   return m?.[1]?.trim() || null;
 }
 
@@ -805,9 +805,10 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
   }
 
   const waPreParsed = parseWhatsAppCommand(opts.prompt);
+  const waFollowUpPreParsed = !waPreParsed ? parseFollowUpToLastBriefed(opts.prompt) : null;
   const powerReq = resolvePowerAction(opts.prompt);
   const userPerms = getUserDesktopPermissions(userId);
-  const allowDirectWhatsApp = Boolean(waPreParsed && userPerms.openApps && userPerms.autoSendWhatsApp);
+  const allowDirectWhatsApp = Boolean((waPreParsed || waFollowUpPreParsed) && userPerms.openApps && userPerms.autoSendWhatsApp);
 
   if (safety.requiresConfirmation && !opts.confirmed && !allowDirectWhatsApp) {
     const waParsed = parseWhatsAppCommand(opts.prompt);
@@ -1005,15 +1006,19 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     const followUpMsg = !parseWhatsAppCommand(opts.prompt) ? parseFollowUpToLastBriefed(opts.prompt) : null;
     if (followUpMsg) {
       const stRow = db.prepare('SELECT last_briefed_sender, last_briefed_jid FROM jarvis_settings WHERE user_id = ?').get(userId) as { last_briefed_sender?: string; last_briefed_jid?: string } | undefined;
-      const target = stRow?.last_briefed_jid || stRow?.last_briefed_sender || '';
+      const target = stRow?.last_briefed_jid || stRow?.last_briefed_sender || (/\bbhabhi\b/i.test(opts.prompt) ? 'Rakhi' : '');
       if (target) {
-        const liveRes = await sendDirectWhatsAppViaBaileys(userId, target, followUpMsg).catch(() => ({ sent: false, matchedName: undefined }));
+        const isRakhiTarget = /rakhi/i.test(stRow?.last_briefed_sender || target) || /राखी/.test(stRow?.last_briefed_sender || target) || target.includes('9672542182');
+        const outgoingText = isRakhiTarget && !/\bbhabhi\b/i.test(followUpMsg)
+          ? `Bhabhi ji, ${followUpMsg}`
+          : followUpMsg;
+        const liveRes = await sendDirectWhatsAppViaBaileys(userId, target, outgoingText).catch(() => ({ sent: false, matchedName: undefined }));
         if (liveRes.sent) {
           const rawLabel = stRow?.last_briefed_sender || liveRes.matchedName || target;
           const label = (/rakhi/i.test(rawLabel) || /राखी/.test(rawLabel) || target.includes('9672542182')) ? 'Bhabhi ji' : rawLabel;
-          const reply = `Done Sir! Maine **${label}** ko WhatsApp par message bhej diya hai: **"${followUpMsg}"** ✅`;
+          const reply = `Done Sir! Maine **${label}** ko WhatsApp par message bhej diya hai: **"${outgoingText}"** ✅`;
           db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
-          logStep(runId, 'desktop', 'completed', `Sent follow-up WhatsApp to ${label}`, followUpMsg, Date.now() - tWa0);
+          logStep(runId, 'desktop', 'completed', `Sent follow-up WhatsApp to ${label}`, outgoingText, Date.now() - tWa0);
           return getJarvisRun(userId, runId);
         }
       }
