@@ -972,18 +972,22 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       `).all(userId) as Array<{ id: string; sender_jid: string; sender_name: string; sender_phone: string; incoming_text: string; final_reply: string; suggested_reply: string; status: string; created_at: string }>;
 
       if (unbriefed.length > 0) {
+        const formatBriefingSender = (name: string, phone?: string | null) =>
+          (/rakhi/i.test(name) || /राखी/.test(name) || (phone && phone.endsWith('9672542182'))) ? 'Bhabhi ji' : name;
         const lines: string[] = [
           `Welcome back Sir! Jab aap busy the tab aapke WhatsApp par **${unbriefed.length} naye message** aaye the:\n`,
         ];
         unbriefed.forEach((m, idx) => {
           const phonePart = m.sender_phone ? ` (+${m.sender_phone})` : '';
+          const displaySender = formatBriefingSender(m.sender_name, m.sender_phone);
           const rep = m.final_reply || m.suggested_reply;
-          lines.push(`**${idx + 1}. ${m.sender_name}${phonePart}:** "${m.incoming_text}"`);
+          lines.push(`**${idx + 1}. ${displaySender}${phonePart}:** "${m.incoming_text}"`);
           if (rep) lines.push(`   ↳ *Maine unhe reply diya:* "${rep}"`);
         });
         const latest = unbriefed[unbriefed.length - 1];
+        const latestDisplay = formatBriefingSender(latest.sender_name, latest.sender_phone);
         lines.push(
-          `\nAap chahein toh **${latest.sender_name}** se baat kar lein, ya mujhe yahin bol dein ki unhe kya reply bhejna hai (jaise: *"unko bol de kal kist daal dunga"* ya *"baad mein baat karunga"*) — main turant unhe WhatsApp par message bhej dunga!`
+          `\nAap chahein toh **${latestDisplay}** se baat kar lein, ya mujhe yahin bol dein ki unhe kya reply bhejna hai (jaise: *"unko bol de kal kist daal dunga"* ya *"baad mein baat karunga"*) — main turant unhe WhatsApp par message bhej dunga!`
         );
 
         db.prepare("UPDATE jarvis_whatsapp_inbox SET briefed_at = datetime('now') WHERE user_id = ? AND briefed_at IS NULL").run(userId);
@@ -1005,7 +1009,8 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       if (target) {
         const liveRes = await sendDirectWhatsAppViaBaileys(userId, target, followUpMsg).catch(() => ({ sent: false, matchedName: undefined }));
         if (liveRes.sent) {
-          const label = stRow?.last_briefed_sender || liveRes.matchedName || target;
+          const rawLabel = stRow?.last_briefed_sender || liveRes.matchedName || target;
+          const label = (/rakhi/i.test(rawLabel) || /राखी/.test(rawLabel) || target.includes('9672542182')) ? 'Bhabhi ji' : rawLabel;
           const reply = `Done Sir! Maine **${label}** ko WhatsApp par message bhej diya hai: **"${followUpMsg}"** ✅`;
           db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(reply, runId);
           logStep(runId, 'desktop', 'completed', `Sent follow-up WhatsApp to ${label}`, followUpMsg, Date.now() - tWa0);

@@ -252,7 +252,7 @@ const ELDER_RELATIONS: Array<{ re: RegExp; label: string }> = [
 export function detectSenderRelationship(senderName: string, incomingText: string): string {
   const msg = incomingText.toLowerCase();
 
-  if (/\brakhi\b/i.test(senderName) || /राखी/.test(senderName)) {
+  if (/rakhi/i.test(senderName) || /राखी/.test(senderName)) {
     return 'GF_BHABHI (Bhabhi): Contact is the owner\'s girlfriend Rakhi! STRICTLY address her warmly and respectfully as "Bhabhi" or "Bhabhi ji" (NEVER call her "bhai", "behan", or "sister"). Whenever referring to the owner (Himesh), ALWAYS call him "Sir" (e.g., "Haanji Bhabhi ji, Sir abhi...").';
   }
 
