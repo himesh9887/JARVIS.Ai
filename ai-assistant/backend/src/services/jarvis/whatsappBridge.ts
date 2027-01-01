@@ -448,7 +448,8 @@ export async function connectWhatsApp(
       const jid = String(c?.id || '');
       if (rawName && jid) {
         session.contacts.set(rawName.toLowerCase(), jid);
-        ins.run(userId, jid, rawName, jid.split('@')[0]);
+        const realPhone = jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0].split(':')[0] : '';
+        ins.run(userId, jid, rawName, realPhone);
       }
     }
   };
@@ -475,7 +476,8 @@ export async function connectWhatsApp(
       const chatName = String(ch?.name || ch?.displayName || '').trim();
       if (chatName && !jid.endsWith('@g.us')) {
         session.contacts.set(chatName.toLowerCase(), jid);
-        insContact.run(userId, jid, chatName, jid.split('@')[0]);
+        const realPhone = jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0].split(':')[0] : '';
+        insContact.run(userId, jid, chatName, realPhone);
       }
       const label = String(ch?.name || ch?.conversationTimestamp || '');
       if (ch.archived === true) {
@@ -506,8 +508,10 @@ export async function connectWhatsApp(
       for (const c of (data?.contacts || []).slice(0, 500)) {
         const rawName = String(c?.name || c?.notify || '').trim();
         if (rawName && c?.id) {
-          session.contacts.set(rawName.toLowerCase(), c.id);
-          ins.run(userId, String(c.id), rawName, String(c.id).split('@')[0]);
+          const cid = String(c.id);
+          session.contacts.set(rawName.toLowerCase(), cid);
+          const realPhone = cid.endsWith('@s.whatsapp.net') ? cid.split('@')[0].split(':')[0] : '';
+          ins.run(userId, cid, rawName, realPhone);
         }
       }
     } catch { /* ignore history sync error */ }
@@ -780,12 +784,11 @@ export async function connectWhatsApp(
       console.log(`[WA Incoming] user=${userId} from=${senderName} (${displayPhone}) autoReply=${autoReply} status=${session.status}`);
 
       const id = newId('wa');
+      // Always reply on the verified incoming JID (or altJid if @s.whatsapp.net); never forge @s.whatsapp.net from an @lid!
       const replyTarget =
         altJid && altJid.endsWith('@s.whatsapp.net')
           ? altJid
-          : senderPhone
-            ? `${senderPhone}@s.whatsapp.net`
-            : jid;
+          : jid;
       if (autoReply && session.sock && (session.status === 'connected' || Boolean(session.sock?.user?.id))) {
         try {
           try {
@@ -793,6 +796,8 @@ export async function connectWhatsApp(
           } catch (primaryErr) {
             if (replyTarget !== jid) {
               await session.sock.sendMessage(jid, { text: suggestedReply });
+            } else if (senderPhone && senderPhone.length >= 10 && senderPhone.length <= 13) {
+              await session.sock.sendMessage(`${senderPhone}@s.whatsapp.net`, { text: suggestedReply });
             } else {
               throw primaryErr;
             }
