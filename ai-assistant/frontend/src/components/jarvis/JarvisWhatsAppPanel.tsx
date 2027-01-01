@@ -5,6 +5,7 @@ import { api } from '../../services/api';
 export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChange?: (count: number) => void }) {
   const [wa, setWa] = useState<{
     status: 'disconnected' | 'connecting' | 'qr' | 'connected';
+    connectionState?: 'CONNECTED' | 'CONNECTING' | 'TEMPORARILY_DISCONNECTED' | 'AUTHENTICATION_REQUIRED' | 'LOGGED_OUT' | 'ERROR';
     qrDataUrl: string | null;
     pairingCode?: string | null;
     phone: string | null;
@@ -46,19 +47,23 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
   }
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const st = await api.jarvisWhatsappStatus();
-        setWa(st);
-        if (st.status === 'disconnected') {
-          await api.jarvisWhatsappConnect().catch(() => {});
-        }
-      } catch { /* ignore */ }
-      await refresh();
-    })();
+    void refresh();
     const timer = setInterval(() => { void refresh(); }, 4000);
     return () => clearInterval(timer);
   }, []);
+
+  async function handleReconnect() {
+    setConnecting(true);
+    setErrMsg('');
+    try {
+      await api.jarvisWhatsappReconnect();
+      await refresh();
+    } catch (e: any) {
+      setErrMsg(e?.message || 'Could not reconnect WhatsApp.');
+    } finally {
+      setConnecting(false);
+    }
+  }
 
   async function handleConnect() {
     setConnecting(true);
@@ -134,19 +139,25 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 WhatsApp Live Link
                 <span className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full border ${
-                  wa?.status === 'connected'
+                  wa?.connectionState === 'CONNECTED' || wa?.status === 'connected'
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : wa?.status === 'qr'
+                    : wa?.connectionState === 'AUTHENTICATION_REQUIRED' || wa?.status === 'qr'
                       ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                      : 'border-white/10 bg-white/5 text-slate-400'
+                      : wa?.connectionState === 'LOGGED_OUT' || wa?.connectionState === 'ERROR'
+                        ? 'border-red-500/40 bg-red-500/15 text-red-300'
+                        : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200'
                 }`}>
-                  {wa?.status || 'disconnected'}
+                  {wa?.connectionState || wa?.status || 'CONNECTING'}
                 </span>
               </h3>
               <p className="text-xs text-slate-400">
-                {wa?.status === 'connected'
+                {wa?.connectionState === 'CONNECTED' || wa?.status === 'connected'
                   ? `Connected as ${wa.pushName || 'User'} (+${wa.phone || ''}) — incoming messages par JARVIS AI reply draft karega.`
-                  : 'Apne phone ke WhatsApp se QR scan karke JARVIS ko live connect karein.'}
+                  : wa?.connectionState === 'TEMPORARILY_DISCONNECTED' || wa?.connectionState === 'CONNECTING'
+                    ? (wa?.lastError || 'Existing WhatsApp session restore / reconnect ho raha hai (QR ki zaroorat nahi)...')
+                    : wa?.connectionState === 'LOGGED_OUT'
+                      ? (wa?.lastError || 'WhatsApp phone se logged out hua hai — Connect WhatsApp (QR) par click karein.')
+                      : 'Apne phone ke WhatsApp se QR scan ya 8-digit code se JARVIS ko live connect karein.'}
               </p>
             </div>
           </div>
@@ -165,6 +176,14 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
               >
                 <Power className="w-3.5 h-3.5" /> Unlink
               </button>
+            ) : wa?.connectionState === 'TEMPORARILY_DISCONNECTED' || wa?.connectionState === 'CONNECTING' || wa?.connectionState === 'ERROR' ? (
+              <button
+                onClick={handleReconnect}
+                disabled={connecting}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 font-semibold px-3.5 py-1.5 text-xs transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> {connecting ? 'Reconnecting...' : 'Reconnect'}
+              </button>
             ) : (
               <button
                 onClick={handleConnect}
@@ -177,8 +196,8 @@ export default function JarvisWhatsAppPanel({ onPendingChange }: { onPendingChan
           </div>
         </div>
 
-        {/* QR Code OR Mobile Pairing Code (for connecting directly on mobile without a 2nd screen!) */}
-        {wa?.status !== 'connected' && (
+        {/* QR Code OR Mobile Pairing Code — ONLY shown when authentication is genuinely required (never on temporary disconnect/heartbeat failure) */}
+        {wa?.status !== 'connected' && (wa?.connectionState === 'AUTHENTICATION_REQUIRED' || wa?.connectionState === 'LOGGED_OUT' || wa?.status === 'qr') && (
           <div className="space-y-3">
             {/* Mobile Phone Number Pairing Code */}
             <div className="rounded-2xl border border-emerald-500/30 bg-[#080c14]/90 p-3.5 sm:p-4 space-y-2.5 text-xs">

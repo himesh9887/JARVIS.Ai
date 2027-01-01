@@ -46,6 +46,7 @@ import {
   listProtectedChats,
   listUrgentAlerts,
   listWhatsAppInbox,
+  reconnectWhatsApp,
   removeProtectedChat,
   requestWhatsAppPairingCode,
   setUserLiveAvailability,
@@ -708,10 +709,19 @@ jarvisRouter.get('/whatsapp/status', (req, res) => {
 
 jarvisRouter.post('/whatsapp/connect', async (req, res) => {
   try {
-    const r = await connectWhatsApp(req.user!.id);
+    const r = await connectWhatsApp(req.user!.id, { allowFreshAuth: true });
     res.json({ ...r, ...getWhatsAppStatus(req.user!.id) });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'Could not start WhatsApp session.' });
+  }
+});
+
+jarvisRouter.post('/whatsapp/reconnect', async (req, res) => {
+  try {
+    const r = await reconnectWhatsApp(req.user!.id);
+    res.json({ ...r, ...getWhatsAppStatus(req.user!.id) });
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || 'Could not reconnect WhatsApp session.' });
   }
 });
 

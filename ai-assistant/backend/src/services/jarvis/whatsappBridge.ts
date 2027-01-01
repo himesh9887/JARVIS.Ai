@@ -33,13 +33,23 @@ export function isUrgentWhatsAppMessage(text: string): boolean {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const AUTH_BASE_DIR = path.resolve(__dirname, '../../../data/wa-auth');
+const AUTH_BASE_DIR = process.env.WA_AUTH_DIR
+  ? path.resolve(process.env.WA_AUTH_DIR)
+  : path.resolve(__dirname, '../../../data/wa-auth');
 
-type ConnState = 'disconnected' | 'connecting' | 'qr' | 'connected';
+export type ConnState = 'disconnected' | 'connecting' | 'qr' | 'connected';
+export type WaConnectionState =
+  | 'CONNECTED'
+  | 'CONNECTING'
+  | 'TEMPORARILY_DISCONNECTED'
+  | 'AUTHENTICATION_REQUIRED'
+  | 'LOGGED_OUT'
+  | 'ERROR';
 
 interface UserWaSession {
   sock: WASocket | null;
   status: ConnState;
+  connectionState: WaConnectionState;
   qrDataUrl: string | null;
   pairingCode: string | null;
   phone: string | null;
@@ -49,10 +59,12 @@ interface UserWaSession {
   archivedJids: Set<string>;
   lockedJids: Set<string>;
   reconnecting?: boolean;
+  retryAttempt?: number;
+  retryTimer?: ReturnType<typeof setTimeout> | null;
 }
 
 const sessions = new Map<string, UserWaSession>();
-const connectingLocks = new Map<string, Promise<{ status: ConnState; qrDataUrl: string | null }>>();
+const connectingLocks = new Map<string, Promise<{ status: ConnState; connectionState: WaConnectionState; qrDataUrl: string | null }>>();
 
 const silentLogger: any = {
   level: 'silent',
@@ -68,8 +80,53 @@ const silentLogger: any = {
 function ensureAuthDir(userId: string): string {
   const safe = userId.replace(/[^a-zA-Z0-9_-]/g, '_');
   const dir = path.join(AUTH_BASE_DIR, safe);
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(dir, 0o700); } catch { /* ignore on Windows */ }
   return dir;
+}
+
+function hasRegisteredCreds(authDir: string): boolean {
+  try {
+    const p = path.join(authDir, 'creds.json');
+    if (!fs.existsSync(p)) return false;
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return Boolean(raw?.registered);
+  } catch {
+    return false;
+  }
+}
+
+function persistCredsBackup(userId: string, authDir: string): void {
+  try {
+    const p = path.join(authDir, 'creds.json');
+    if (!fs.existsSync(p)) return;
+    try { fs.chmodSync(p, 0o600); } catch { /* ignore on Windows */ }
+    const text = fs.readFileSync(p, 'utf8');
+    const parsed = JSON.parse(text);
+    if (!parsed?.registered) return;
+    getDb()
+      .prepare(`
+        INSERT INTO jarvis_wa_auth_store (user_id, creds_json, updated_at)
+        VALUES (?, ?, datetime('now'))
+        ON CONFLICT(user_id) DO UPDATE SET creds_json = excluded.creds_json, updated_at = datetime('now')
+      `)
+      .run(userId, text);
+  } catch { /* ignore backup error */ }
+}
+
+function restoreCredsBackupIfMissing(userId: string, authDir: string): boolean {
+  try {
+    const p = path.join(authDir, 'creds.json');
+    if (fs.existsSync(p)) return true;
+    const row = getDb()
+      .prepare('SELECT creds_json FROM jarvis_wa_auth_store WHERE user_id = ?')
+      .get(userId) as { creds_json?: string } | undefined;
+    if (!row?.creds_json) return false;
+    fs.writeFileSync(p, row.creds_json, { encoding: 'utf8', mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function getOrCreateSession(userId: string): UserWaSession {
@@ -87,9 +144,25 @@ function getOrCreateSession(userId: string): UserWaSession {
       }
     } catch { /* ignore before table init */ }
     s = {
-      sock: null, status: 'disconnected', qrDataUrl: null, pairingCode: null, phone: null, pushName: null, lastError: null,
-      contacts: new Map(), archivedJids, lockedJids,
+      sock: null,
+      status: 'disconnected',
+      connectionState: 'TEMPORARILY_DISCONNECTED',
+      qrDataUrl: null,
+      pairingCode: null,
+      phone: null,
+      pushName: null,
+      lastError: null,
+      contacts: new Map(),
+      archivedJids,
+      lockedJids,
+      retryAttempt: 0,
+      retryTimer: null,
     };
+    const authDir = ensureAuthDir(userId);
+    restoreCredsBackupIfMissing(userId, authDir);
+    if (!hasRegisteredCreds(authDir)) {
+      s.connectionState = 'AUTHENTICATION_REQUIRED';
+    }
     sessions.set(userId, s);
   }
   return s;
@@ -276,26 +349,44 @@ export function parseLiveAvailabilityCommand(prompt: string): { action: 'set' | 
   return { action: 'set', note: raw.slice(0, 260) };
 }
 
-export async function connectWhatsApp(userId: string): Promise<{ status: ConnState; qrDataUrl: string | null }> {
+export async function connectWhatsApp(
+  userId: string,
+  opts: { allowFreshAuth?: boolean } = {}
+): Promise<{ status: ConnState; connectionState: WaConnectionState; qrDataUrl: string | null }> {
   const existingLock = connectingLocks.get(userId);
   if (existingLock) return existingLock;
 
   const session = getOrCreateSession(userId);
   if (session.sock && (session.status === 'connected' || session.status === 'qr' || session.status === 'connecting')) {
-    return { status: session.status, qrDataUrl: session.qrDataUrl };
+    return { status: session.status, connectionState: session.connectionState, qrDataUrl: session.qrDataUrl };
   }
 
-  const runConnect = async (): Promise<{ status: ConnState; qrDataUrl: string | null }> => {
+  const runConnect = async (): Promise<{ status: ConnState; connectionState: WaConnectionState; qrDataUrl: string | null }> => {
+    if (session.retryTimer) {
+      clearTimeout(session.retryTimer);
+      session.retryTimer = null;
+    }
     if (session.sock) {
       try { session.sock.end(undefined); } catch { /* ignore */ }
       session.sock = null;
     }
+
+    const authDir = ensureAuthDir(userId);
+    restoreCredsBackupIfMissing(userId, authDir);
+
+    // If explicitly starting fresh auth after LOGGED_OUT, clear old revoked creds first
+    if (opts.allowFreshAuth && session.connectionState === 'LOGGED_OUT') {
+      try { fs.rmSync(authDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      ensureAuthDir(userId);
+      try { getDb().prepare('DELETE FROM jarvis_wa_auth_store WHERE user_id = ?').run(userId); } catch { /* ignore */ }
+    }
+
     session.status = 'connecting';
+    session.connectionState = 'CONNECTING';
     session.lastError = null;
     session.qrDataUrl = null;
     session.pairingCode = null;
 
-    const authDir = ensureAuthDir(userId);
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
     let version: [number, number, number] = [2, 3000, 1015901307];
     try {
@@ -320,7 +411,10 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
     });
     session.sock = sock;
 
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', async () => {
+      await saveCreds();
+      persistCredsBackup(userId, authDir);
+    });
 
   const saveContacts = (list: any[]) => {
     const db = getDb();
@@ -402,19 +496,31 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
   sock.ev.on('connection.update', async (update: any) => {
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
-      session.status = 'qr';
-      try {
-        session.qrDataUrl = await QRCode.toDataURL(qr, { margin: 2, width: 280 });
-      } catch {
+      // Never show QR if a registered session already exists and can still be restored
+      if (hasRegisteredCreds(authDir)) {
+        session.status = 'connecting';
+        session.connectionState = 'CONNECTING';
         session.qrDataUrl = null;
+      } else {
+        session.status = 'qr';
+        session.connectionState = 'AUTHENTICATION_REQUIRED';
+        try {
+          session.qrDataUrl = await QRCode.toDataURL(qr, { margin: 2, width: 280 });
+        } catch {
+          session.qrDataUrl = null;
+        }
       }
     }
     if (connection === 'open') {
       session.status = 'connected';
+      session.connectionState = 'CONNECTED';
+      session.retryAttempt = 0;
+      session.reconnecting = false;
       session.qrDataUrl = null;
       session.lastError = null;
       const rawId = sock.user?.id || '';
       session.phone = rawId ? rawId.split(':')[0].split('@')[0] : null;
+      persistCredsBackup(userId, authDir);
       try {
         getDb().prepare('INSERT OR IGNORE INTO jarvis_settings (user_id, whatsapp_auto_reply) VALUES (?, 1)').run(userId);
       } catch { /* ignore */ }
@@ -422,47 +528,55 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
       writeAudit('jarvis.whatsapp.connected', { userId, details: { phone: session.phone } });
     }
     if (connection === 'close') {
-      const code = (lastDisconnect?.error as any)?.output?.statusCode;
+      const errObj = lastDisconnect?.error as any;
+      const code = errObj?.output?.statusCode;
+      const reasonMsg = String(errObj?.message || errObj?.output?.payload?.message || 'Connection closed');
       const loggedOut = code === DisconnectReason.loggedOut;
       session.sock = null;
       session.qrDataUrl = null;
+      writeAudit('jarvis.whatsapp.disconnected', { userId, details: { code, reasonMsg, loggedOut } });
+
       if (loggedOut) {
-        // Keep saved contacts & inbox history intact; only mark disconnected without wiping creds unless explicit user logout
         session.status = 'disconnected';
+        session.connectionState = 'LOGGED_OUT';
         session.reconnecting = false;
-        session.lastError = 'WhatsApp phone se unlink hua hai — Connect / Link dubara click karein (contacts & history safe hain).';
-      } else {
-        // Keep status as 'connecting' and auto-reconnect persistently whenever creds.json exists
-        const hasCreds = fs.existsSync(path.join(authDir, 'creds.json'));
-        session.status = hasCreds ? 'connecting' : 'disconnected';
-        session.lastError = (lastDisconnect?.error as any)?.message || 'Reconnecting WhatsApp...';
-        if (hasCreds && !session.reconnecting) {
+        session.lastError = `WhatsApp session logged out (code ${code}: ${reasonMsg}). Click Connect WhatsApp to relink.`;
+      } else if (hasRegisteredCreds(authDir)) {
+        session.status = 'connecting';
+        session.connectionState = 'TEMPORARILY_DISCONNECTED';
+        session.lastError = `Temporary disconnect (code ${code || 'network'}: ${reasonMsg}). Auto-reconnecting...`;
+        if (!session.reconnecting) {
           session.reconnecting = true;
-          const initialDelay =
+          const attempt = (session.retryAttempt || 0) + 1;
+          session.retryAttempt = attempt;
+          const baseDelay =
             code === DisconnectReason.restartRequired ||
             code === DisconnectReason.connectionClosed ||
             code === DisconnectReason.timedOut
-              ? 600
-              : 2500;
-          const retry = (delayMs: number) => {
-            setTimeout(async () => {
-              session.reconnecting = false;
-              if (!fs.existsSync(path.join(authDir, 'creds.json'))) {
-                session.status = 'disconnected';
-                return;
-              }
-              try {
-                await connectWhatsApp(userId);
-              } catch {
-                if (!session.reconnecting) {
-                  session.reconnecting = true;
-                  retry(Math.min(delayMs * 2, 30000));
-                }
-              }
-            }, delayMs);
-          };
-          retry(initialDelay);
+              ? 800
+              : 1500;
+          const delayMs = Math.min(baseDelay * Math.pow(2, Math.min(attempt - 1, 4)), 30000);
+          session.retryTimer = setTimeout(async () => {
+            session.reconnecting = false;
+            session.retryTimer = null;
+            if (!hasRegisteredCreds(authDir)) {
+              session.status = 'disconnected';
+              session.connectionState = 'AUTHENTICATION_REQUIRED';
+              return;
+            }
+            try {
+              await connectWhatsApp(userId);
+            } catch (recErr: any) {
+              session.connectionState = 'ERROR';
+              session.lastError = recErr?.message || 'Reconnect failed';
+            }
+          }, delayMs);
         }
+      } else {
+        session.status = 'disconnected';
+        session.connectionState = 'AUTHENTICATION_REQUIRED';
+        session.reconnecting = false;
+        session.lastError = reasonMsg;
       }
     }
   });
@@ -615,7 +729,7 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
     }
   });
 
-  return { status: session.status, qrDataUrl: session.qrDataUrl };
+  return { status: session.status, connectionState: session.connectionState, qrDataUrl: session.qrDataUrl };
   };
 
   const p = runConnect().finally(() => {
@@ -627,8 +741,23 @@ export async function connectWhatsApp(userId: string): Promise<{ status: ConnSta
   return p;
 }
 
+export async function reconnectWhatsApp(userId: string) {
+  const session = getOrCreateSession(userId);
+  session.retryAttempt = 0;
+  session.reconnecting = false;
+  if (session.retryTimer) {
+    clearTimeout(session.retryTimer);
+    session.retryTimer = null;
+  }
+  return connectWhatsApp(userId, { allowFreshAuth: false });
+}
+
 export async function disconnectWhatsApp(userId: string, logout = false): Promise<void> {
   const session = sessions.get(userId);
+  if (session?.retryTimer) {
+    clearTimeout(session.retryTimer);
+    session.retryTimer = null;
+  }
   if (session?.sock) {
     try {
       if (logout) await session.sock.logout();
@@ -638,7 +767,9 @@ export async function disconnectWhatsApp(userId: string, logout = false): Promis
   if (session) {
     session.sock = null;
     session.status = 'disconnected';
+    session.connectionState = logout ? 'LOGGED_OUT' : 'TEMPORARILY_DISCONNECTED';
     session.qrDataUrl = null;
+    session.reconnecting = false;
     if (logout) {
       session.phone = null;
       session.pushName = null;
@@ -646,20 +777,29 @@ export async function disconnectWhatsApp(userId: string, logout = false): Promis
   }
   if (logout) {
     try { fs.rmSync(ensureAuthDir(userId), { recursive: true, force: true }); } catch { /* ignore */ }
+    try { getDb().prepare('DELETE FROM jarvis_wa_auth_store WHERE user_id = ?').run(userId); } catch { /* ignore */ }
   }
 }
 
 export function getWhatsAppStatus(userId: string) {
   const db = getDb();
   const s = getOrCreateSession(userId);
-  if (s.status === 'disconnected' && !s.reconnecting && fs.existsSync(path.join(ensureAuthDir(userId), 'creds.json'))) {
+  const authDir = ensureAuthDir(userId);
+  restoreCredsBackupIfMissing(userId, authDir);
+  if (
+    s.status === 'disconnected' &&
+    s.connectionState !== 'LOGGED_OUT' &&
+    !s.reconnecting &&
+    hasRegisteredCreds(authDir)
+  ) {
     void connectWhatsApp(userId).catch(() => {});
   }
   const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
   const pendingCount = (db.prepare("SELECT COUNT(*) AS c FROM jarvis_whatsapp_inbox WHERE user_id = ? AND status = 'pending_approval'").get(userId) as { c: number }).c;
   return {
     status: s.status,
-    qrDataUrl: s.qrDataUrl,
+    connectionState: s.connectionState,
+    qrDataUrl: s.connectionState === 'AUTHENTICATION_REQUIRED' ? s.qrDataUrl : null,
     pairingCode: s.pairingCode,
     phone: s.phone,
     pushName: s.pushName,
@@ -860,12 +1000,12 @@ export async function sendDirectWhatsAppViaBaileys(userId: string, recipient: st
 
 export function initSavedWhatsAppSessions() {
   try {
-    if (!fs.existsSync(AUTH_BASE_DIR)) return;
     const db = getDb();
     const users = db.prepare('SELECT id FROM users').all() as Array<{ id: string }>;
     for (const u of users) {
-      const safe = u.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-      if (fs.existsSync(path.join(AUTH_BASE_DIR, safe, 'creds.json'))) {
+      const authDir = ensureAuthDir(u.id);
+      restoreCredsBackupIfMissing(u.id, authDir);
+      if (hasRegisteredCreds(authDir)) {
         void connectWhatsApp(u.id).catch(() => {});
       }
     }

@@ -266,8 +266,9 @@ export const api = {
   jarvisSmartCommand: (id: string, command: string, value?: number) =>
     json<{ ok: boolean; configured: boolean; state?: any; error?: string }>(`/api/jarvis/smart-home/devices/${id}/command`, opts('POST', { command, value })),
   jarvisAudit: () => json<{ logs: any[] }>('/api/jarvis/audit'),
-  jarvisWhatsappStatus: () => json<{ status: 'disconnected' | 'connecting' | 'qr' | 'connected'; qrDataUrl: string | null; pairingCode?: string | null; phone: string | null; pushName: string | null; lastError: string | null; autoReply: boolean; pendingCount: number }>('/api/jarvis/whatsapp/status'),
+  jarvisWhatsappStatus: () => json<{ status: 'disconnected' | 'connecting' | 'qr' | 'connected'; connectionState?: 'CONNECTED' | 'CONNECTING' | 'TEMPORARILY_DISCONNECTED' | 'AUTHENTICATION_REQUIRED' | 'LOGGED_OUT' | 'ERROR'; qrDataUrl: string | null; pairingCode?: string | null; phone: string | null; pushName: string | null; lastError: string | null; autoReply: boolean; pendingCount: number }>('/api/jarvis/whatsapp/status'),
   jarvisWhatsappConnect: () => json<any>('/api/jarvis/whatsapp/connect', opts('POST')),
+  jarvisWhatsappReconnect: () => json<any>('/api/jarvis/whatsapp/reconnect', opts('POST')),
   jarvisWhatsappPairingCode: (phone: string) => json<{ status: string; pairingCode: string }>('/api/jarvis/whatsapp/pairing-code', opts('POST', { phone })),
   jarvisWhatsappDisconnect: (logout = false) => json<any>('/api/jarvis/whatsapp/disconnect', opts('POST', { logout })),
   jarvisWhatsappAutoReply: (enabled: boolean) => json<{ ok: boolean; autoReply: boolean }>('/api/jarvis/whatsapp/auto-reply', opts('POST', { enabled })),
