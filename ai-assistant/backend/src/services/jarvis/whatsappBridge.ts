@@ -422,7 +422,6 @@ export async function connectWhatsApp(
       browser: Browsers.ubuntu('Chrome'),
       markOnlineOnConnect: false,
       syncFullHistory: false,
-      shouldSyncHistoryMessage: () => false,
       keepAliveIntervalMs: 20000,
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
