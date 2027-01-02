@@ -789,19 +789,29 @@ export default function JarvisDashboard({
         audioRef.current = el;
         el.volume = voiceVolume;
         el.src = url;
-        await new Promise<void>((resolve) => {
+        const playOk = await new Promise<boolean>((resolve) => {
           el.onended = () => {
             URL.revokeObjectURL(url);
             if (urlRef.current === url) urlRef.current = null;
-            resolve();
+            resolve(true);
           };
           el.onerror = () => {
             URL.revokeObjectURL(url);
             if (urlRef.current === url) urlRef.current = null;
-            resolve();
+            resolve(false);
           };
-          el.play().catch(() => resolve());
+          el.play().catch(() => {
+            URL.revokeObjectURL(url);
+            if (urlRef.current === url) urlRef.current = null;
+            resolve(false);
+          });
         });
+        if (!playOk) {
+          if (ctrl.signal.aborted) return;
+          const remaining = chunks.slice(i).join(' ');
+          speakWithBrowserVoice({ text: remaining, lang, rate: voiceSpeed, volume: voiceVolume, onEnd: after, onError: after });
+          return;
+        }
       }
       after();
     } catch {
