@@ -129,6 +129,9 @@ export default function JarvisDashboard({
   const [welcomeBannerText, setWelcomeBannerText] = useState('');
 
   const recRef = useRef<any>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const mediaRecAbortedRef = useRef(false);
+  const useMediaRecorderFallbackRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const urlRef = useRef<string | null>(null);
@@ -467,6 +470,13 @@ export default function JarvisDashboard({
       old.onend = null;
       try { old.abort(); } catch { /* ignore */ }
       recRef.current = null;
+    }
+    if (mediaRecRef.current) {
+      mediaRecAbortedRef.current = true;
+      try {
+        if (mediaRecRef.current.state !== 'inactive') mediaRecRef.current.stop();
+      } catch { /* ignore */ }
+      mediaRecRef.current = null;
     }
     stopMicMeter();
     setAudioLevel(0);
@@ -947,10 +957,134 @@ export default function JarvisDashboard({
     }
   }
 
+  async function startMediaRecorderFallback() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      onListeningChange?.(false);
+      setNotice('Microphone recording is not supported in this browser.');
+      setPhase('standby');
+      return;
+    }
+    killRecognition();
+    stopPlayback();
+    setNotice('');
+    mediaRecAbortedRef.current = false;
+    onListeningChange?.(true);
+    setPhase('listening');
+    setPartialText('Listening (Voice Recorder)...');
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecRef.current = recorder;
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      // Live audio level + auto-stop after speech + 1.4s silence
+      let speechDetected = false;
+      let lastLoudAt = Date.now();
+      const startedAt = Date.now();
+      let silenceMonitor: number | null = null;
+      try {
+        const AC = window.AudioContext || (window as any).webkitAudioContext;
+        const actx = new AC();
+        const src = actx.createMediaStreamSource(stream);
+        const analyser = actx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const buf = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          if (mediaRecRef.current !== recorder || recorder.state !== 'recording') {
+            try { void actx.close(); } catch { /* ignore */ }
+            return;
+          }
+          analyser.getByteFrequencyData(buf);
+          const avg = buf.reduce((a, b) => a + b, 0) / Math.max(1, buf.length);
+          const level = Math.min(1, avg / 55);
+          setAudioLevel(Math.max(0.12, level));
+          if (avg > 14) {
+            speechDetected = true;
+            lastLoudAt = Date.now();
+          }
+          const now = Date.now();
+          if ((speechDetected && now - lastLoudAt > 1400) || now - startedAt > 12000) {
+            try { recorder.stop(); } catch { /* ignore */ }
+            return;
+          }
+          silenceMonitor = requestAnimationFrame(tick);
+        };
+        silenceMonitor = requestAnimationFrame(tick);
+      } catch {
+        setAudioLevel(0.35);
+      }
+
+      recorder.onstop = async () => {
+        if (silenceMonitor) cancelAnimationFrame(silenceMonitor);
+        if (mediaRecRef.current === recorder) mediaRecRef.current = null;
+        stream.getTracks().forEach((t) => t.stop());
+        if (micStreamRef.current === stream) micStreamRef.current = null;
+        setAudioLevel(0);
+        setPartialText('');
+
+        if (mediaRecAbortedRef.current || chunks.length === 0) {
+          onListeningChange?.(false);
+          setPhase('standby');
+          return;
+        }
+        setPhase('processing');
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const b64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('Failed to read audio'));
+            reader.readAsDataURL(blob);
+          });
+          const tr = await api.voiceTranscribe(b64, blob.type || 'audio/webm', lang === 'en' ? 'en' : 'hi');
+          const spoken = toHinglish(String(tr?.text || '').trim());
+          if (spoken) {
+            onListeningChange?.(false);
+            await executeCommand(spoken, true);
+          } else if (contRef.current) {
+            void startMediaRecorderFallback();
+          } else {
+            onListeningChange?.(false);
+            setPhase('standby');
+          }
+        } catch (err: any) {
+          onListeningChange?.(false);
+          setNotice(err?.message || 'Voice transcription failed.');
+          setPhase('standby');
+        }
+      };
+
+      recorder.start(250);
+    } catch (err: any) {
+      onListeningChange?.(false);
+      setAudioLevel(0);
+      setPartialText('');
+      setNotice(err?.name === 'NotAllowedError'
+        ? 'Microphone permission blocked — browser address bar me Mic allow karein.'
+        : (err?.message || 'Microphone access failed.'));
+      setPhase('standby');
+    }
+  }
+
   function startListening() {
+    if (useMediaRecorderFallbackRef.current) {
+      void startMediaRecorderFallback();
+      return;
+    }
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
-      setNotice('Voice input requires Chrome or Edge browser with microphone permission.');
+      void startMediaRecorderFallback();
       return;
     }
     killRecognition();
@@ -995,6 +1129,10 @@ export default function JarvisDashboard({
         onListeningChange?.(false);
         setNotice('Microphone permission blocked — browser address bar me Mic allow karein.');
         setPhase('standby');
+      } else if (errorCode === 'network' || errorCode === 'language-not-supported') {
+        useMediaRecorderFallbackRef.current = true;
+        killRecognition();
+        void startMediaRecorderFallback();
       } else if (errorCode !== 'no-speech' && errorCode !== 'aborted') {
         onListeningChange?.(false);
         setNotice(`Microphone: ${errorCode}`);
