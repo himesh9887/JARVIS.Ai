@@ -129,9 +129,9 @@ export default function JarvisDashboard({
   const [welcomeBannerText, setWelcomeBannerText] = useState('');
 
   const recRef = useRef<any>(null);
-  const mediaRecRef = useRef<MediaRecorder | null>(null);
-  const mediaRecAbortedRef = useRef(false);
-  const srNetworkRetriesRef = useRef(0);
+  const isSpeakingRef = useRef(false);
+  const lastSpokenTextRef = useRef('');
+  const lastSpeakEndedAtRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const urlRef = useRef<string | null>(null);
@@ -450,7 +450,27 @@ export default function JarvisDashboard({
     } catch { /* ignore if mic declined */ }
   }
 
+  function isSelfEcho(heardRaw: string): boolean {
+    if (isSpeakingRef.current) return true;
+    const heard = heardRaw.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+    if (!heard) return false;
+    const spoken = lastSpokenTextRef.current.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+    if (!spoken || Date.now() - lastSpeakEndedAtRef.current > 4500) return false;
+    if (heard.length >= 6 && spoken.includes(heard)) return true;
+    const heardWords = heard.split(' ').filter((w) => w.length >= 2);
+    if (heardWords.length >= 2) {
+      const spokenSet = new Set(spoken.split(' '));
+      const matched = heardWords.filter((w) => spokenSet.has(w)).length;
+      if (matched / heardWords.length >= 0.55) return true;
+    }
+    return false;
+  }
+
   function stopPlayback() {
+    if (isSpeakingRef.current) {
+      isSpeakingRef.current = false;
+      lastSpeakEndedAtRef.current = Date.now();
+    }
     ttsAbortRef.current?.abort();
     ttsAbortRef.current = null;
     if (audioRef.current) { audioRef.current.pause(); audioRef.current.currentTime = 0; }
@@ -470,13 +490,6 @@ export default function JarvisDashboard({
       old.onend = null;
       try { old.abort(); } catch { /* ignore */ }
       recRef.current = null;
-    }
-    if (mediaRecRef.current) {
-      mediaRecAbortedRef.current = true;
-      try {
-        if (mediaRecRef.current.state !== 'inactive') mediaRecRef.current.stop();
-      } catch { /* ignore */ }
-      mediaRecRef.current = null;
     }
     stopMicMeter();
     setAudioLevel(0);
@@ -580,14 +593,21 @@ export default function JarvisDashboard({
     }
     setWelcomeStage('speaking');
     setPhase('speaking');
+    killRecognition();
     stopPlayback();
+    isSpeakingRef.current = true;
+    lastSpokenTextRef.current = text.toLowerCase();
 
     const finishWelcome = () => {
+      isSpeakingRef.current = false;
+      lastSpeakEndedAtRef.current = Date.now();
       completeWelcomeAttempt(true);
       if (opts?.micPerm !== 'denied') {
         setWelcomeStage('listening');
-        startListening();
-        setTimeout(() => setWelcomeStage((s) => (s === 'listening' ? 'ready' : s)), 6000);
+        setTimeout(() => {
+          if (!isSpeakingRef.current) startListening();
+        }, 700);
+        setTimeout(() => setWelcomeStage((s) => (s === 'listening' ? 'ready' : s)), 6500);
       } else {
         setWelcomeStage('ready');
         setPhase('standby');
@@ -651,7 +671,10 @@ export default function JarvisDashboard({
     if (!clean) { setPhase('standby'); return; }
     setPhase('speaking');
     setPlaybackPaused(false);
+    killRecognition();
     stopPlayback();
+    isSpeakingRef.current = true;
+    lastSpokenTextRef.current = clean.toLowerCase();
     const ctrl = new AbortController();
     ttsAbortRef.current = ctrl;
     // Split first short sentence for instant playback (< 1s) while pre-fetching the remainder in parallel!
@@ -665,9 +688,16 @@ export default function JarvisDashboard({
     const fastTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 2200);
 
     const after = () => {
+      isSpeakingRef.current = false;
+      lastSpeakEndedAtRef.current = Date.now();
       setPlaybackPaused(false);
-      if (contRef.current) startListening();
-      else setPhase('standby');
+      if (contRef.current) {
+        setTimeout(() => {
+          if (contRef.current && !isSpeakingRef.current) startListening();
+        }, 700);
+      } else {
+        setPhase('standby');
+      }
     };
 
     try {
@@ -957,177 +987,10 @@ export default function JarvisDashboard({
     }
   }
 
-  async function startMediaRecorderFallback() {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      onListeningChange?.(false);
-      setNotice('Microphone recording is not supported in this browser.');
-      setPhase('standby');
-      return;
-    }
-    killRecognition();
-    stopPlayback();
-    setNotice('');
-    mediaRecAbortedRef.current = false;
-    onListeningChange?.(true);
-    setPhase('listening');
-    setPartialText('Listening... boliye');
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      micStreamRef.current = stream;
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : '';
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      mediaRecRef.current = recorder;
-      const chunks: BlobPart[] = [];
-      let liveInFlight = false;
-      let lastLiveChunks = 0;
-      let latestLiveText = '';
-
-      const transcribeCurrentChunks = async () => {
-        if (liveInFlight || chunks.length === 0 || chunks.length === lastLiveChunks) return;
-        liveInFlight = true;
-        const snapLen = chunks.length;
-        try {
-          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(new Error('Failed to read audio'));
-            reader.readAsDataURL(blob);
-          });
-          const pureB64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-          const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim();
-          const tr = await api.voiceTranscribe(pureB64, cleanMime, lang === 'en' ? 'en' : 'hi');
-          const txt = toHinglish(String(tr?.text || '').trim());
-          if (txt && recorder.state === 'recording' && !mediaRecAbortedRef.current) {
-            latestLiveText = txt;
-            lastLiveChunks = snapLen;
-            setPartialText(txt);
-            setInput(txt);
-          }
-        } catch {
-          // ignore transient live chunk error; final onstop will retry
-        } finally {
-          liveInFlight = false;
-        }
-      };
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          chunks.push(ev.data);
-          if (chunks.length >= 2 && chunks.length % 2 === 0) {
-            void transcribeCurrentChunks();
-          }
-        }
-      };
-
-      // Live audio level + auto-stop after speech + 1.4s silence
-      let speechDetected = false;
-      let lastLoudAt = Date.now();
-      const startedAt = Date.now();
-      let silenceMonitor: number | null = null;
-      try {
-        const AC = window.AudioContext || (window as any).webkitAudioContext;
-        const actx = new AC();
-        const src = actx.createMediaStreamSource(stream);
-        const analyser = actx.createAnalyser();
-        analyser.fftSize = 256;
-        src.connect(analyser);
-        const buf = new Uint8Array(analyser.frequencyBinCount);
-        const tick = () => {
-          if (mediaRecRef.current !== recorder || recorder.state !== 'recording') {
-            try { void actx.close(); } catch { /* ignore */ }
-            return;
-          }
-          analyser.getByteFrequencyData(buf);
-          const avg = buf.reduce((a, b) => a + b, 0) / Math.max(1, buf.length);
-          const level = Math.min(1, avg / 55);
-          setAudioLevel(Math.max(0.12, level));
-          if (avg > 14) {
-            speechDetected = true;
-            lastLoudAt = Date.now();
-          }
-          const now = Date.now();
-          if ((speechDetected && now - lastLoudAt > 1400) || now - startedAt > 12000) {
-            try { recorder.stop(); } catch { /* ignore */ }
-            return;
-          }
-          silenceMonitor = requestAnimationFrame(tick);
-        };
-        silenceMonitor = requestAnimationFrame(tick);
-      } catch {
-        setAudioLevel(0.35);
-      }
-
-      recorder.onstop = async () => {
-        if (silenceMonitor) cancelAnimationFrame(silenceMonitor);
-        if (mediaRecRef.current === recorder) mediaRecRef.current = null;
-        stream.getTracks().forEach((t) => t.stop());
-        if (micStreamRef.current === stream) micStreamRef.current = null;
-        setAudioLevel(0);
-        setPartialText('');
-
-        if (mediaRecAbortedRef.current || chunks.length === 0) {
-          onListeningChange?.(false);
-          setPhase('standby');
-          return;
-        }
-        setPhase('processing');
-        try {
-          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(new Error('Failed to read audio'));
-            reader.readAsDataURL(blob);
-          });
-          const pureB64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-          const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim();
-          const tr = await api.voiceTranscribe(pureB64, cleanMime, lang === 'en' ? 'en' : 'hi');
-          const spoken = toHinglish(String(tr?.text || latestLiveText || '').trim());
-          if (spoken) {
-            setInput('');
-            onListeningChange?.(false);
-            await executeCommand(spoken, true);
-          } else if (contRef.current) {
-            void startMediaRecorderFallback();
-          } else {
-            onListeningChange?.(false);
-            setPhase('standby');
-          }
-        } catch (err: any) {
-          if (latestLiveText) {
-            setInput('');
-            onListeningChange?.(false);
-            await executeCommand(latestLiveText, true);
-            return;
-          }
-          onListeningChange?.(false);
-          setNotice(err?.message || 'Voice transcription failed.');
-          setPhase('standby');
-        }
-      };
-
-      recorder.start(800);
-    } catch (err: any) {
-      onListeningChange?.(false);
-      setAudioLevel(0);
-      setPartialText('');
-      setNotice(err?.name === 'NotAllowedError'
-        ? 'Microphone permission blocked — browser address bar me Mic allow karein.'
-        : (err?.message || 'Microphone access failed.'));
-      setPhase('standby');
-    }
-  }
-
   function startListening() {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
-      void startMediaRecorderFallback();
+      setNotice('Voice input requires Chrome or Edge browser with microphone permission.');
       return;
     }
     killRecognition();
@@ -1153,6 +1016,7 @@ export default function JarvisDashboard({
     rec.onspeechstart = () => setAudioLevel(0.85);
     rec.onspeechend = () => setAudioLevel(0.25);
     rec.onresult = (e: any) => {
+      if (isSpeakingRef.current) return;
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const piece = String(e.results[i]?.[0]?.transcript || '');
@@ -1162,10 +1026,6 @@ export default function JarvisDashboard({
       latestTranscript = toHinglish(`${finalStr}${interim}`.replace(/\s+/g, ' ').trim());
       setPartialText(latestTranscript);
       setAudioLevel(0.75);
-      if (latestTranscript) {
-        srNetworkRetriesRef.current = 0;
-        setInput(latestTranscript);
-      }
     };
     rec.onerror = (e: any) => {
       errorCode = String(e?.error || '');
@@ -1176,15 +1036,6 @@ export default function JarvisDashboard({
         onListeningChange?.(false);
         setNotice('Microphone permission blocked — browser address bar me Mic allow karein.');
         setPhase('standby');
-      } else if (errorCode === 'network' || errorCode === 'language-not-supported') {
-        killRecognition();
-        if (errorCode === 'network' && srNetworkRetriesRef.current < 1) {
-          srNetworkRetriesRef.current += 1;
-          setTimeout(() => startListening(), 250);
-        } else {
-          srNetworkRetriesRef.current = 0;
-          void startMediaRecorderFallback();
-        }
       } else if (errorCode !== 'no-speech' && errorCode !== 'aborted') {
         onListeningChange?.(false);
         setNotice(`Microphone: ${errorCode}`);
@@ -1196,17 +1047,17 @@ export default function JarvisDashboard({
       setAudioLevel(0);
       setPartialText('');
       const spoken = toHinglish((finalStr.trim() || latestTranscript).trim());
-      if (spoken) {
+      if (spoken && !isSelfEcho(spoken)) {
         onListeningChange?.(false);
         void executeCommand(spoken, true);
-      } else if (contRef.current && (errorCode === '' || errorCode === 'no-speech')) {
+      } else if (contRef.current && (errorCode === '' || errorCode === 'no-speech' || (spoken && isSelfEcho(spoken)))) {
         setTimeout(() => {
-          if (contRef.current) startListening();
+          if (contRef.current && !isSpeakingRef.current) startListening();
           else {
             onListeningChange?.(false);
             setPhase('standby');
           }
-        }, 350);
+        }, 500);
       } else {
         onListeningChange?.(false);
         setPhase('standby');
