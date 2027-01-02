@@ -32,6 +32,12 @@ import { listGitHubRepos, sendSlackWebhook } from './actionApis.js';
 import { generateProjectDocumentationPdf } from './pdfDocs.js';
 import { getOrderPlatformMeta, parseOrderCommand, runOrderAssistant } from './orderAssistant.js';
 import { parseMobileOperatorIntent } from './mobileOperator.js';
+import {
+  handleNaturalLanguageMemoryCommand,
+  searchCompanionMemories,
+  upsertConversationTurn,
+} from './companionMemory.js';
+import { findContactsByNameOrRelation } from './relationshipManager.js';
 
 export interface SpecialistAgentDef {
   id: string;
@@ -896,6 +902,15 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     return getJarvisRun(userId, runId);
   }
 
+  const nlMemoryRes = handleNaturalLanguageMemoryCommand(userId, opts.prompt);
+  if (nlMemoryRes?.handled) {
+    db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(nlMemoryRes.reply, runId);
+    logStep(runId, 'memory', 'completed', 'Handled natural language memory/relationship command', nlMemoryRes.reply.slice(0, 140));
+    upsertConversationTurn(userId, 'owner_main', 'owner', 'Owner', opts.prompt, nlMemoryRes.reply);
+    unregisterRun(runId);
+    return getJarvisRun(userId, runId);
+  }
+
   const reminderCmd = !scheduledWaPre ? parseReminderCommand(opts.prompt, userId) : null;
   if (reminderCmd) {
     const rem = createReminder(userId, reminderCmd);
@@ -1359,6 +1374,18 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       if (waCmd && (opts.confirmed || allowDirectWhatsApp)) {
         const isRakhiTarget = /rakhi|bhabhi/i.test(waCmd.recipient) || /राखी/.test(waCmd.recipient) || waCmd.recipient.includes('9672542182');
         let resolvedRecipient = waCmd.recipient;
+        if (!isRakhiTarget && !waCmd.recipient.includes('@') && !/^\d{10,15}$/.test(waCmd.recipient.replace(/[^\d]/g, ''))) {
+          const relMatches = findContactsByNameOrRelation(userId, waCmd.recipient);
+          if (relMatches.length > 1) {
+            const choices = relMatches.map((c, i) => `${i + 1}. **${c.full_name}** (${c.relationship}${c.phone ? ` · +${c.phone}` : ''})`).join('\n');
+            const clarifyReply = `Mujhe **${waCmd.recipient}** se milte-julte ${relMatches.length} contacts mile hain:\n${choices}\n\nBatayein kisko message bhejna hai?`;
+            db.prepare("UPDATE jarvis_agent_runs SET status = 'completed', result = ?, ended_at = datetime('now') WHERE id = ?").run(clarifyReply, runId);
+            return getJarvisRun(userId, runId);
+          }
+          if (relMatches.length === 1 && (relMatches[0].wa_jid || relMatches[0].phone)) {
+            resolvedRecipient = relMatches[0].wa_jid || `${relMatches[0].phone}@s.whatsapp.net`;
+          }
+        }
         if (isRakhiTarget && !waCmd.recipient.includes('@')) {
           const rakhiContact = db.prepare(
             "SELECT jid FROM jarvis_whatsapp_contacts WHERE user_id = ? AND (lower(name) LIKE '%rakhi%' OR phone LIKE '%9672542182%') LIMIT 1"

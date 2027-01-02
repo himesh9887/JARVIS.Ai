@@ -424,6 +424,40 @@ export const api = {
   videoStudioCancelJob: (jobId: string) => json<{ job: any }>(`/api/video-studio/jobs/${encodeURIComponent(jobId)}/cancel`, opts('POST')),
   videoStudioMediaUrl: (projectId: string, folder: 'source' | 'assets' | 'previews' | 'exports' | 'thumbnails' | 'transcripts', filename: string) =>
     `${API_BASE}/api/video-studio/projects/${encodeURIComponent(projectId)}/media/${folder}/${encodeURIComponent(filename)}`,
+
+  // JARVIS Companion: 3-Layer Memory, Relationship Manager, Visitor Mode & Audit
+  companionMemories: (q = '') =>
+    json<{ permanent: any[]; temporary: any[]; conversation: any[] }>(`/api/jarvis/companion/memories?q=${encodeURIComponent(q)}`),
+  companionAddPermanentMemory: (payload: { content: string; category?: string; topic?: string; projectName?: string }) =>
+    json<{ memory: any; duplicate: boolean }>('/api/jarvis/companion/memories/permanent', opts('POST', payload)),
+  companionDeletePermanentMemory: (id: string) =>
+    json<{ ok: boolean }>(`/api/jarvis/companion/memories/permanent/${encodeURIComponent(id)}`, opts('DELETE')),
+  companionAddTemporaryMemory: (payload: { content: string; ttlHours?: number }) =>
+    json<{ memory: any }>('/api/jarvis/companion/memories/temporary', opts('POST', payload)),
+  companionUpdateTemporaryMemory: (id: string, status: 'active' | 'completed' | 'expired', extendHours?: number) =>
+    json<{ memory: any }>(`/api/jarvis/companion/memories/temporary/${encodeURIComponent(id)}`, opts('PATCH', { status, extendHours })),
+  companionDeleteTemporaryMemory: (id: string) =>
+    json<{ ok: boolean }>(`/api/jarvis/companion/memories/temporary/${encodeURIComponent(id)}`, opts('DELETE')),
+  companionContacts: (q = '') =>
+    json<{ contacts: any[]; relationships: string[] }>(`/api/jarvis/companion/contacts?q=${encodeURIComponent(q)}`),
+  companionUpsertContact: (payload: {
+    id?: string;
+    fullName: string;
+    phone?: string;
+    relationship?: string;
+    relationshipDetails?: string;
+    professionOrStudies?: string;
+    notes?: string;
+  }) => json<{ contact: any; created: boolean; duplicateMatches?: any[] }>('/api/jarvis/companion/contacts', opts('POST', payload)),
+  companionDeleteContact: (id: string) =>
+    json<{ ok: boolean }>(`/api/jarvis/companion/contacts/${encodeURIComponent(id)}`, opts('DELETE')),
+  companionVisitorChat: (message: string, visitorSessionId?: string) =>
+    json<{ session: any; reply: string; blockedOwnerAction: boolean }>('/api/jarvis/companion/visitor/chat', opts('POST', { message, visitorSessionId })),
+  companionVisitorSessions: () => json<{ sessions: any[] }>('/api/jarvis/companion/visitor/sessions'),
+  companionDeleteVisitorSession: (id: string) =>
+    json<{ ok: boolean }>(`/api/jarvis/companion/visitor/sessions/${encodeURIComponent(id)}`, opts('DELETE')),
+  companionWhatsappJobs: () => json<{ jobs: any[] }>('/api/jarvis/companion/whatsapp-jobs'),
+  companionAudit: () => json<{ logs: any[] }>('/api/jarvis/companion/audit'),
 };
 
 export interface AudioStreamResult {

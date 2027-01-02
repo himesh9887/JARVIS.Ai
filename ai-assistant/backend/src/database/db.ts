@@ -495,6 +495,101 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_jarvis_scheduled_wa_due ON jarvis_scheduled_whatsapp(status, send_at_ms);
+
+    -- Phase 2 & 3: Personal AI Companion (Contacts, Relationships, 3-Layer Memory, Visitor Sessions, WA Jobs, Audit)
+    CREATE TABLE IF NOT EXISTS jarvis_contacts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      full_name TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      wa_jid TEXT NOT NULL DEFAULT '',
+      relationship TEXT NOT NULL DEFAULT 'Other',
+      relationship_details TEXT NOT NULL DEFAULT '',
+      profession_or_studies TEXT NOT NULL DEFAULT '',
+      preferences TEXT NOT NULL DEFAULT '',
+      important_dates_json TEXT NOT NULL DEFAULT '[]',
+      notes TEXT NOT NULL DEFAULT '',
+      is_deleted INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_jarvis_contacts_user_name ON jarvis_contacts(user_id, full_name);
+
+    CREATE TABLE IF NOT EXISTS jarvis_permanent_memories (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      contact_id TEXT NOT NULL DEFAULT '',
+      topic TEXT NOT NULL DEFAULT 'general',
+      project_name TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'fact',
+      confidence REAL NOT NULL DEFAULT 1.0,
+      is_deleted INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_jarvis_perm_mem_user ON jarvis_permanent_memories(user_id, is_deleted);
+
+    CREATE TABLE IF NOT EXISTS jarvis_temporary_memories (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      contact_id TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL,
+      expires_at_ms INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_jarvis_temp_mem_due ON jarvis_temporary_memories(user_id, status, expires_at_ms);
+
+    CREATE TABLE IF NOT EXISTS jarvis_conversation_memories (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      session_id TEXT NOT NULL,
+      speaker_type TEXT NOT NULL DEFAULT 'owner',
+      speaker_name TEXT NOT NULL DEFAULT '',
+      active_topic TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL DEFAULT '',
+      context_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(user_id, session_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS jarvis_visitor_sessions (
+      id TEXT PRIMARY KEY,
+      owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      visitor_name TEXT NOT NULL DEFAULT '',
+      relationship_claimed TEXT NOT NULL DEFAULT '',
+      interests TEXT NOT NULL DEFAULT '',
+      profession TEXT NOT NULL DEFAULT '',
+      consent_to_save INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS jarvis_whatsapp_jobs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      contact_id TEXT NOT NULL DEFAULT '',
+      recipient_label TEXT NOT NULL,
+      target_jid TEXT NOT NULL DEFAULT '',
+      message_text TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      error_message TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      sent_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS jarvis_memory_audit_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS jarvis_device_locations (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       device_id TEXT NOT NULL,

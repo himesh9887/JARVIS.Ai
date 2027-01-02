@@ -15,6 +15,7 @@ import { writeAudit } from '../../utils/audit.js';
 import { generateWithFallback } from '../../providers/aiOrchestrator.js';
 import { callDesktopAgent } from './desktopBridge.js';
 import { upsertMemoryToPinecone } from '../vectorMemory.js';
+import { analyzeIncomingWhatsAppMedia } from './whatsappMediaReader.js';
 
 export function isImportantWhatsAppNote(text: string): boolean {
   const t = String(text || '').toLowerCase();
@@ -837,6 +838,15 @@ export async function connectWhatsApp(
         if (dup) return;
       }
 
+      const mediaInsight = await analyzeIncomingWhatsAppMedia(session.sock, msg).catch(() => ({
+        kind: 'none' as const,
+        summary: '',
+        detail: '',
+      }));
+      const effectiveText = mediaInsight.summary
+        ? `${['[Voice/Audio message]', '[Photo]', '[Document]'].includes(text) ? '' : `${text} `}${mediaInsight.summary}`.trim()
+        : text;
+
       const rawPush = String(msg?.pushName || '').trim();
       let senderPhone = '';
       if (jid.endsWith('@s.whatsapp.net')) {
@@ -865,12 +875,12 @@ export async function connectWhatsApp(
         session.contacts.set(senderName.toLowerCase(), senderPhone ? `${senderPhone}@s.whatsapp.net` : jid);
       }
 
-      const isUrgent = isUrgentWhatsAppMessage(text);
-      const isNote = isImportantWhatsAppNote(text);
+      const isUrgent = isUrgentWhatsAppMessage(effectiveText);
+      const isNote = isImportantWhatsAppNote(effectiveText);
 
       if (isUrgent || isNote) {
         const alertId = newId('urg');
-        const alertMsg = isUrgent ? text : `📌 Note from ${senderName}: ${text}`;
+        const alertMsg = isUrgent ? effectiveText : `📌 Note from ${senderName}: ${effectiveText}`;
         db.prepare(`
           INSERT INTO jarvis_urgent_alerts (id, user_id, sender_name, sender_phone, message)
           VALUES (?, ?, ?, ?, ?)
@@ -904,8 +914,8 @@ export async function connectWhatsApp(
       const ownerFirstName = String(ownerRow?.display_name || 'Boss').trim().split(/\s+/)[0] || 'Boss';
       const suggestedReply = isUrgent
         ? `Maine aapka urgent message turant ${ownerFirstName} tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
-        : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext).catch(() =>
-            buildInstantFallbackReply(senderName, text, getUserLiveAvailability(userId), ownerFirstName)
+        : await draftReplyForIncoming(userId, jid, senderName, effectiveText, details.statusContext).catch(() =>
+            buildInstantFallbackReply(senderName, effectiveText, getUserLiveAvailability(userId), ownerFirstName)
           );
       const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
       const autoReply = settings ? Boolean(settings.whatsapp_auto_reply) : true;
@@ -938,7 +948,7 @@ export async function connectWhatsApp(
           db.prepare(`
             INSERT INTO jarvis_whatsapp_inbox (id, user_id, wa_msg_id, sender_jid, sender_name, sender_phone, incoming_text, suggested_reply, final_reply, status, replied_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto_sent', datetime('now'))
-          `).run(id, userId, waMsgId, jid, senderName, senderPhone, text, suggestedReply, suggestedReply);
+          `).run(id, userId, waMsgId, jid, senderName, senderPhone, effectiveText, suggestedReply, suggestedReply);
           writeAudit('jarvis.whatsapp.auto_replied', { userId, resource: senderPhone, details: { senderName } });
 
           // Save replied message into THIS user's own memory (tag MAIN if urgent/important note)
@@ -946,7 +956,7 @@ export async function connectWhatsApp(
             const memId = newId('mem');
             const memPrefix = isUrgent || isNote ? '[MAIN] WhatsApp Note from' : 'WhatsApp Replied to';
             const memCategory = isUrgent || isNote ? 'important_event' : 'people';
-            const memContent = `${memPrefix} ${senderName} (${displayPhone}): "${text.slice(0, 180)}" | Reply: "${suggestedReply.slice(0, 120)}"`;
+            const memContent = `${memPrefix} ${senderName} (${displayPhone}): "${effectiveText.slice(0, 220)}" | Reply: "${suggestedReply.slice(0, 120)}"`;
             db.prepare('INSERT INTO user_memory (id, user_id, content, category) VALUES (?, ?, ?, ?)').run(
               memId, userId, memContent, memCategory
             );

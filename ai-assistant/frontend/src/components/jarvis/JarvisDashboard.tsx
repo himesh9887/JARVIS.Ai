@@ -23,12 +23,13 @@ import JarvisWhatsAppPanel from './JarvisWhatsAppPanel';
 import JarvisConnectionsPanel from './JarvisConnectionsPanel';
 import JarvisMobileOperatorPanel from './JarvisMobileOperatorPanel';
 import JarvisContactsPanel from './JarvisContactsPanel';
+import JarvisMemoryPanel from './JarvisMemoryPanel';
 import { JarvisAutomationPanel, JarvisScreenPanel, JarvisSecurityPanel, JarvisSmartHomePanel, type GlobalScreenCtrl } from './JarvisExtraPanels';
 import type {
   AppView, JarvisAgentInfo, JarvisDesktopPermissions, JarvisPhase, JarvisRun, JarvisSettings, SystemMetrics, VoiceOption,
 } from '../../types';
 
-type JarvisTab = 'command' | 'contacts' | 'mobile' | 'whatsapp' | 'connections' | 'team' | 'control' | 'screen' | 'automation' | 'smarthome' | 'security';
+type JarvisTab = 'command' | 'memory' | 'contacts' | 'mobile' | 'whatsapp' | 'connections' | 'team' | 'control' | 'screen' | 'automation' | 'smarthome' | 'security';
 
 interface ChatEntry {
   id: string;
@@ -1256,6 +1257,7 @@ export default function JarvisDashboard({
 
   const tabs: Array<{ id: JarvisTab; label: string; Icon: any; badge?: string }> = [
     { id: 'command', label: 'Command', Icon: MessageSquare },
+    { id: 'memory', label: 'Memory & Relations', Icon: Brain },
     { id: 'contacts', label: 'Contacts', Icon: BookUser },
     { id: 'mobile', label: 'Mobile', Icon: Smartphone },
     { id: 'whatsapp', label: 'WhatsApp', Icon: MessageCircle, badge: waPending > 0 ? String(waPending) : undefined },
@@ -1927,6 +1929,7 @@ export default function JarvisDashboard({
               ))}
             </div>
           )}
+          {tab === 'memory' && <JarvisMemoryPanel />}
           {tab === 'contacts' && <JarvisContactsPanel />}
           {tab === 'mobile' && <JarvisMobileOperatorPanel onRunPrompt={(p) => { setTab('command'); void executeCommand(p, true); }} />}
           {tab === 'whatsapp' && <div className="max-w-5xl mx-auto"><JarvisWhatsAppPanel onPendingChange={setWaPending} /></div>}

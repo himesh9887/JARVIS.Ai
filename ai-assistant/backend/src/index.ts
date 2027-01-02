@@ -17,6 +17,7 @@ import { adminRouter } from './routes/admin.js';
 import { voiceRouter } from './routes/voice.js';
 import { jarvisRouter } from './routes/jarvis.js';
 import { personalWhatsAppRouter } from './routes/personalWhatsApp.js';
+import { companionRouter } from './routes/companion.js';
 import { videoStudioRouter } from './routes/videoStudio.js';
 import { initSavedWhatsAppSessions } from './services/jarvis/whatsappBridge.js';
 import { startWhatsAppScheduler } from './services/jarvis/whatsappScheduler.js';
@@ -73,6 +74,7 @@ export function createApp() {
   app.use('/api/voice', voiceRouter);
   app.use('/api/jarvis', jarvisRouter);
   app.use('/api/jarvis/personal-whatsapp', personalWhatsAppRouter);
+  app.use('/api/jarvis/companion', companionRouter);
   app.use('/api/video-studio', videoStudioRouter);
 
   // Serve built frontend in production (single-server cloud/Google deploy ready)
