@@ -56,6 +56,52 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+const LOCAL_VIDEO_ENGINE = 'http://127.0.0.1:4720';
+let useDirectLocalVideoEngine = false;
+
+async function videoJson<T>(enginePath: string, init?: RequestInit): Promise<T> {
+  if (!useDirectLocalVideoEngine) {
+    try {
+      return await json<T>(`/api/video-studio${enginePath}`, init);
+    } catch (err: any) {
+      if (!/offline|503|fetch failed/i.test(String(err?.message || ''))) {
+        throw err;
+      }
+    }
+  }
+  const resp = await fetch(`${LOCAL_VIDEO_ENGINE}${enginePath}`, init);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data?.detail || data?.error || `Video engine error (${resp.status})`);
+  useDirectLocalVideoEngine = true;
+  return data as T;
+}
+
+async function videoUpload<T>(enginePath: string, form: FormData, errLabel: string): Promise<T> {
+  if (!useDirectLocalVideoEngine) {
+    try {
+      const tok = getStoredToken();
+      const resp = await fetch(`${API_BASE}/api/video-studio${enginePath}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: tok ? { 'x-session-token': tok } : undefined,
+        body: form,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok) return data as T;
+      if (resp.status !== 503 && !/offline|fetch failed/i.test(String(data?.error || ''))) {
+        throw new Error(data?.error || data?.detail || errLabel);
+      }
+    } catch (err: any) {
+      if (!/offline|503|fetch failed/i.test(String(err?.message || ''))) throw err;
+    }
+  }
+  const resp = await fetch(`${LOCAL_VIDEO_ENGINE}${enginePath}`, { method: 'POST', body: form });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data?.detail || data?.error || errLabel);
+  useDirectLocalVideoEngine = true;
+  return data as T;
+}
+
 export const api = {
   // Auth
   me: async () => {
@@ -345,93 +391,60 @@ export const api = {
     json<{ ok: boolean; lostMode: boolean }>('/api/jarvis/devices/location', opts('POST', payload)),
   voiceTranscribe: (audioBase64: string, mimeType = 'audio/webm', language = 'hi') =>
     json<{ ok: boolean; provider: string; text: string }>('/api/voice/transcribe', opts('POST', { audioBase64, mimeType, language })),
-  videoStudioHealth: () => json<any>('/api/video-studio/health'),
-  videoStudioHardware: () => json<any>('/api/video-studio/hardware'),
-  videoStudioPreferences: () => json<any>('/api/video-studio/preferences'),
+  // Local AI Video Editing Studio (auto-falls back to user's 127.0.0.1:4720 when hosted on Render/Vercel)
+  videoStudioHealth: () => videoJson<any>('/health'),
+  videoStudioHardware: () => videoJson<any>('/hardware'),
+  videoStudioPreferences: () => videoJson<any>('/preferences'),
   videoStudioSavePreferences: (updates: Record<string, unknown>, category?: string) =>
-    json<any>('/api/video-studio/preferences', opts('POST', { updates, category })),
-  videoStudioProjects: () => json<{ projects: any[] }>('/api/video-studio/projects'),
-  videoStudioProject: (id: string) => json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}`),
-  videoStudioDeleteProject: (id: string) => json<any>(`/api/video-studio/projects/${encodeURIComponent(id)}`, opts('DELETE')),
+    videoJson<any>('/preferences', opts('POST', { updates, category })),
+  videoStudioProjects: () => videoJson<{ projects: any[] }>('/projects'),
+  videoStudioProject: (id: string) => videoJson<{ project: any }>(`/projects/${encodeURIComponent(id)}`),
+  videoStudioDeleteProject: (id: string) => videoJson<any>(`/projects/${encodeURIComponent(id)}`, opts('DELETE')),
   videoStudioImport: async (file: File, name = '') => {
     const form = new FormData();
     form.append('name', name);
     form.append('file', file);
-    const tok = getStoredToken();
-    const resp = await fetch(`${API_BASE}/api/video-studio/projects/import`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: tok ? { 'x-session-token': tok } : undefined,
-      body: form,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data?.error || data?.detail || 'Video import failed');
-    return data as { project: any };
+    return videoUpload<{ project: any }>('/projects/import', form, 'Video import failed');
   },
   videoStudioUploadReference: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
-    const tok = getStoredToken();
-    const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/reference`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: tok ? { 'x-session-token': tok } : undefined,
-      body: form,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data?.error || data?.detail || 'Reference reel upload failed');
-    return data as { project: any };
+    return videoUpload<{ project: any }>(`/projects/${encodeURIComponent(id)}/reference`, form, 'Reference reel upload failed');
   },
   videoStudioUploadAudio: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
-    const tok = getStoredToken();
-    const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/audio`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: tok ? { 'x-session-token': tok } : undefined,
-      body: form,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data?.error || data?.detail || 'Audio upload failed');
-    return data as { project: any };
+    return videoUpload<{ project: any }>(`/projects/${encodeURIComponent(id)}/audio`, form, 'Audio upload failed');
   },
   videoStudioDirector: (id: string, category?: string, intensity: 'minimal' | 'balanced' | 'dynamic' = 'balanced') =>
-    json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/director`, opts('POST', { category, intensity })),
+    videoJson<{ project: any }>(`/projects/${encodeURIComponent(id)}/director`, opts('POST', { category, intensity })),
   videoStudioUploadBroll: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
-    const tok = getStoredToken();
-    const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/broll`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: tok ? { 'x-session-token': tok } : undefined,
-      body: form,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data?.error || data?.detail || 'B-Roll upload failed');
-    return data as { project: any };
+    return videoUpload<{ project: any }>(`/projects/${encodeURIComponent(id)}/broll`, form, 'B-Roll upload failed');
   },
   videoStudioSuggestDemos: (id: string, mute_original = true) =>
-    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/suggest-demos`, opts('POST', { mute_original })),
+    videoJson<{ job: any }>(`/projects/${encodeURIComponent(id)}/suggest-demos`, opts('POST', { mute_original })),
   videoStudioApplyConcept: (id: string, concept_id: string, mute_original = true) =>
-    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/apply-concept`, opts('POST', { concept_id, mute_original })),
+    videoJson<{ job: any }>(`/projects/${encodeURIComponent(id)}/apply-concept`, opts('POST', { concept_id, mute_original })),
   videoStudioStartEdit: (id: string, payload: { prompt: string; style?: string; platform?: string; duration_sec?: number; mute_original?: boolean; color_preset?: string; content_mode?: string }) =>
-    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/edit`, opts('POST', payload)),
+    videoJson<{ job: any }>(`/projects/${encodeURIComponent(id)}/edit`, opts('POST', payload)),
   videoStudioFeedback: (id: string, feedback: string) =>
-    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/feedback`, opts('POST', { feedback })),
+    videoJson<{ job: any }>(`/projects/${encodeURIComponent(id)}/feedback`, opts('POST', { feedback })),
   videoStudioUndo: (id: string) =>
-    json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/undo`, opts('POST')),
+    videoJson<{ project: any }>(`/projects/${encodeURIComponent(id)}/undo`, opts('POST')),
   videoStudioRedo: (id: string) =>
-    json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/redo`, opts('POST')),
+    videoJson<{ project: any }>(`/projects/${encodeURIComponent(id)}/redo`, opts('POST')),
   videoStudioSaveSubtitles: (id: string, segments: any[]) =>
-    json<{ project: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/subtitles`, opts('POST', { segments })),
+    videoJson<{ project: any }>(`/projects/${encodeURIComponent(id)}/subtitles`, opts('POST', { segments })),
   videoStudioExport: (id: string, payload: { resolution?: string; fps?: number; bitrate_kbps?: number; format?: string; video_codec?: string }) =>
-    json<{ job: any }>(`/api/video-studio/projects/${encodeURIComponent(id)}/export`, opts('POST', payload)),
-  videoStudioJob: (jobId: string) => json<{ job: any }>(`/api/video-studio/jobs/${encodeURIComponent(jobId)}`),
-  videoStudioCancelJob: (jobId: string) => json<{ job: any }>(`/api/video-studio/jobs/${encodeURIComponent(jobId)}/cancel`, opts('POST')),
+    videoJson<{ job: any }>(`/projects/${encodeURIComponent(id)}/export`, opts('POST', payload)),
+  videoStudioJob: (jobId: string) => videoJson<{ job: any }>(`/jobs/${encodeURIComponent(jobId)}`),
+  videoStudioCancelJob: (jobId: string) => videoJson<{ job: any }>(`/jobs/${encodeURIComponent(jobId)}/cancel`, opts('POST')),
   videoStudioMediaUrl: (projectId: string, folder: 'source' | 'assets' | 'previews' | 'exports' | 'thumbnails' | 'transcripts', filename: string) =>
-    `${API_BASE}/api/video-studio/projects/${encodeURIComponent(projectId)}/media/${folder}/${encodeURIComponent(filename)}`,
+    useDirectLocalVideoEngine
+      ? `${LOCAL_VIDEO_ENGINE}/projects/${encodeURIComponent(projectId)}/media/${folder}/${encodeURIComponent(filename)}`
+      : `${API_BASE}/api/video-studio/projects/${encodeURIComponent(projectId)}/media/${folder}/${encodeURIComponent(filename)}`,
 
   // JARVIS Companion: 3-Layer Memory, Relationship Manager, Visitor Mode & Audit
   companionMemories: (q = '') =>
