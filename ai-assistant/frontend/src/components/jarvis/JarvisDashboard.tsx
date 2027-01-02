@@ -983,8 +983,46 @@ export default function JarvisDashboard({
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       mediaRecRef.current = recorder;
       const chunks: BlobPart[] = [];
+      let liveInFlight = false;
+      let lastLiveChunks = 0;
+      let latestLiveText = '';
+
+      const transcribeCurrentChunks = async () => {
+        if (liveInFlight || chunks.length === 0 || chunks.length === lastLiveChunks) return;
+        liveInFlight = true;
+        const snapLen = chunks.length;
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('Failed to read audio'));
+            reader.readAsDataURL(blob);
+          });
+          const pureB64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim();
+          const tr = await api.voiceTranscribe(pureB64, cleanMime, lang === 'en' ? 'en' : 'hi');
+          const txt = toHinglish(String(tr?.text || '').trim());
+          if (txt && recorder.state === 'recording' && !mediaRecAbortedRef.current) {
+            latestLiveText = txt;
+            lastLiveChunks = snapLen;
+            setPartialText(txt);
+            setInput(txt);
+          }
+        } catch {
+          // ignore transient live chunk error; final onstop will retry
+        } finally {
+          liveInFlight = false;
+        }
+      };
+
       recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        if (ev.data && ev.data.size > 0) {
+          chunks.push(ev.data);
+          if (chunks.length >= 2 && chunks.length % 2 === 0) {
+            void transcribeCurrentChunks();
+          }
+        }
       };
 
       // Live audio level + auto-stop after speech + 1.4s silence
@@ -1050,8 +1088,9 @@ export default function JarvisDashboard({
           const pureB64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
           const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim();
           const tr = await api.voiceTranscribe(pureB64, cleanMime, lang === 'en' ? 'en' : 'hi');
-          const spoken = toHinglish(String(tr?.text || '').trim());
+          const spoken = toHinglish(String(tr?.text || latestLiveText || '').trim());
           if (spoken) {
+            setInput('');
             onListeningChange?.(false);
             await executeCommand(spoken, true);
           } else if (contRef.current) {
@@ -1061,13 +1100,19 @@ export default function JarvisDashboard({
             setPhase('standby');
           }
         } catch (err: any) {
+          if (latestLiveText) {
+            setInput('');
+            onListeningChange?.(false);
+            await executeCommand(latestLiveText, true);
+            return;
+          }
           onListeningChange?.(false);
           setNotice(err?.message || 'Voice transcription failed.');
           setPhase('standby');
         }
       };
 
-      recorder.start(250);
+      recorder.start(800);
     } catch (err: any) {
       onListeningChange?.(false);
       setAudioLevel(0);
