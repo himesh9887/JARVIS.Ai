@@ -1,6 +1,6 @@
 import { getDb } from '../../database/db.js';
 import { newId } from '../../utils/crypto.js';
-import { upsertMemoryToPinecone } from '../vectorMemory.js';
+import { upsertMemoryToPinecone, queryPineconeMemories, isPineconeConfigured } from '../vectorMemory.js';
 import {
   findContactsByNameOrRelation,
   listContacts,
@@ -48,6 +48,22 @@ export interface ConversationMemory {
 }
 
 // ---- A. Permanent Memory ----
+
+export async function rehydratePermanentMemoriesFromPinecone(userId: string): Promise<number> {
+  if (!isPineconeConfigured()) return 0;
+  const db = getDb();
+  const countRow = db
+    .prepare('SELECT COUNT(*) AS c FROM jarvis_permanent_memories WHERE user_id = ? AND is_deleted = 0')
+    .get(userId) as { c: number };
+  if ((countRow?.c || 0) > 0) return 0;
+  const remote = await queryPineconeMemories(userId, 'Himesh friend family work project preference memory', 50);
+  let restored = 0;
+  for (const item of remote) {
+    const res = savePermanentMemory(userId, { content: item.content, category: item.category });
+    if (!res.duplicate) restored += 1;
+  }
+  return restored;
+}
 
 export function listPermanentMemories(userId: string, query = ''): PermanentMemory[] {
   const db = getDb();

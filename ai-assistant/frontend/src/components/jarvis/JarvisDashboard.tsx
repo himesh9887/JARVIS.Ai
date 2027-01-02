@@ -186,7 +186,7 @@ export default function JarvisDashboard({
   }
 
   async function loadAll() {
-    const [st, se, ag, ru, met, mem, vList, waSt, remSt, micPerm] = await Promise.all([
+    const [st, se, ag, ru, met, mem, vList, waSt, remSt, micPerm, compMemRes, compContactsRes] = await Promise.all([
       api.jarvisStatus().catch(() => null),
       api.jarvisSettings().catch(() => null),
       api.jarvisAgents().catch(() => ({ agents: [] })),
@@ -197,7 +197,50 @@ export default function JarvisDashboard({
       api.jarvisWhatsappStatus().catch(() => null),
       api.jarvisReminders().catch(() => null),
       detectMicPermissionState(),
+      api.companionMemories('').catch(() => null),
+      api.companionContacts('').catch(() => null),
     ]);
+    // Redeploy-proof permanent memory & contacts sync: restore any missing items from local backup if backend SQLite reset
+    try {
+      const serverPerms: Array<{ content: string; category?: string; topic?: string }> = compMemRes?.permanent || [];
+      const serverSet = new Set(serverPerms.map((m) => String(m.content || '').trim().toLowerCase()));
+      const memBackupRaw = localStorage.getItem('jarvis_perm_mem_backup_v1');
+      const memBackup: Array<{ content: string; category?: string; topic?: string }> = memBackupRaw ? JSON.parse(memBackupRaw) : [];
+      for (const item of memBackup) {
+        if (item?.content && !serverSet.has(item.content.trim().toLowerCase())) {
+          void api.companionAddPermanentMemory({ content: item.content, category: item.category, topic: item.topic }).catch(() => {});
+        }
+      }
+      const mergedMem = [...serverPerms];
+      for (const item of memBackup) {
+        if (item?.content && !serverSet.has(item.content.trim().toLowerCase())) mergedMem.push(item);
+      }
+      if (mergedMem.length > 0) {
+        localStorage.setItem('jarvis_perm_mem_backup_v1', JSON.stringify(mergedMem.slice(0, 200).map((m) => ({
+          content: m.content,
+          category: m.category || 'fact',
+          topic: m.topic || 'general',
+        }))));
+      }
+
+      const serverContacts: any[] = compContactsRes?.contacts || [];
+      const cSet = new Set(serverContacts.map((c) => String(c.full_name || '').trim().toLowerCase()));
+      const cBackupRaw = localStorage.getItem('jarvis_contacts_backup_v1');
+      const cBackup: any[] = cBackupRaw ? JSON.parse(cBackupRaw) : [];
+      for (const c of cBackup) {
+        if (c?.full_name && !cSet.has(String(c.full_name).trim().toLowerCase())) {
+          void api.companionUpsertContact({
+            fullName: c.full_name,
+            phone: c.phone || undefined,
+            relationship: c.relationship || 'Other',
+            relationshipDetails: c.relationship_details || undefined,
+          }).catch(() => {});
+        }
+      }
+      if (serverContacts.length > 0) {
+        localStorage.setItem('jarvis_contacts_backup_v1', JSON.stringify(serverContacts.slice(0, 200)));
+      }
+    } catch { /* ignore backup sync errors */ }
     setStatus(st);
     if (met?.metrics) setMetrics(met.metrics);
     setMemoryCount(mem.memories?.length || 0);
@@ -667,7 +710,7 @@ export default function JarvisDashboard({
   }
 
   async function speakText(raw: string) {
-    const clean = raw.replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 550);
+    const clean = raw.replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 3000);
     if (!clean) { setPhase('standby'); return; }
     setPhase('speaking');
     setPlaybackPaused(false);
@@ -677,15 +720,24 @@ export default function JarvisDashboard({
     lastSpokenTextRef.current = clean.toLowerCase();
     const ctrl = new AbortController();
     ttsAbortRef.current = ctrl;
-    // Split first short sentence for instant playback (< 1s) while pre-fetching the remainder in parallel!
-    const sentences = clean.split(/(?<=[.!?।])\s+/);
-    const firstChunk = (sentences[0] && sentences[0].length <= 180)
-      ? sentences[0]
-      : clean.slice(0, 160);
-    const restChunk = clean.slice(firstChunk.length).trim();
 
-    let timedOut = false;
-    const fastTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 2200);
+    // Split into natural <=240-char sentence chunks so the ENTIRE reply is spoken without cutting off!
+    const rawSentences = clean.split(/(?<=[.!?।])\s+/).filter(Boolean);
+    const chunks: string[] = [];
+    let current = '';
+    for (const s of rawSentences) {
+      if (s.length > 240) {
+        if (current) { chunks.push(current); current = ''; }
+        for (let i = 0; i < s.length; i += 220) chunks.push(s.slice(i, i + 220));
+      } else if ((current + ' ' + s).trim().length <= 240) {
+        current = (current + ' ' + s).trim();
+      } else {
+        if (current) chunks.push(current);
+        current = s;
+      }
+    }
+    if (current) chunks.push(current);
+    if (chunks.length === 0) chunks.push(clean);
 
     const after = () => {
       isSpeakingRef.current = false;
@@ -700,40 +752,60 @@ export default function JarvisDashboard({
       }
     };
 
-    try {
-      const restPromise = restChunk
-        ? synthesizeTts({ text: restChunk, voiceId: voiceId || 'hi-IN-SwaraNeural', modelId: voiceModelId || 'eleven_flash_v2_5', stability: voiceStability, speed: voiceSpeed }, ctrl.signal).catch(() => null)
-        : Promise.resolve(null);
+    const ttsOpts = {
+      voiceId: voiceId || 'hi-IN-SwaraNeural',
+      modelId: voiceModelId || 'eleven_flash_v2_5',
+      stability: voiceStability,
+      speed: voiceSpeed,
+    };
 
-      const r = await synthesizeTts({ text: firstChunk, voiceId: voiceId || 'hi-IN-SwaraNeural', modelId: voiceModelId || 'eleven_flash_v2_5', stability: voiceStability, speed: voiceSpeed }, ctrl.signal);
-      clearTimeout(fastTimer);
-      if (ctrl.signal.aborted) return;
-      const url = URL.createObjectURL(r.blob);
-      urlRef.current = url;
-      const el = audioRef.current || new Audio();
-      audioRef.current = el;
-      el.volume = voiceVolume;
-      el.src = url;
-      el.onended = async () => {
-        URL.revokeObjectURL(url);
-        urlRef.current = null;
-        const r2 = await restPromise;
-        if (r2 && !ctrl.signal.aborted) {
-          const url2 = URL.createObjectURL(r2.blob);
-          urlRef.current = url2;
-          el.src = url2;
-          el.onended = () => { URL.revokeObjectURL(url2); urlRef.current = null; after(); };
-          el.onerror = () => after();
-          await el.play().catch(() => after());
+    let nextPromise: Promise<Awaited<ReturnType<typeof synthesizeTts>> | null> | null = synthesizeTts(
+      { text: chunks[0], ...ttsOpts },
+      ctrl.signal
+    ).catch(() => null);
+
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        if (ctrl.signal.aborted) return;
+        const currentPromise = nextPromise!;
+        nextPromise = i + 1 < chunks.length
+          ? synthesizeTts({ text: chunks[i + 1], ...ttsOpts }, ctrl.signal).catch(() => null)
+          : null;
+
+        const r = await Promise.race([
+          currentPromise,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
+        ]);
+        if (ctrl.signal.aborted) return;
+        if (!r) {
+          const remaining = chunks.slice(i).join(' ');
+          speakWithBrowserVoice({ text: remaining, lang, rate: voiceSpeed, volume: voiceVolume, onEnd: after, onError: after });
           return;
         }
-        after();
-      };
-      el.onerror = () => after();
-      await el.play();
+
+        const url = URL.createObjectURL(r.blob);
+        urlRef.current = url;
+        const el = audioRef.current || new Audio();
+        audioRef.current = el;
+        el.volume = voiceVolume;
+        el.src = url;
+        await new Promise<void>((resolve) => {
+          el.onended = () => {
+            URL.revokeObjectURL(url);
+            if (urlRef.current === url) urlRef.current = null;
+            resolve();
+          };
+          el.onerror = () => {
+            URL.revokeObjectURL(url);
+            if (urlRef.current === url) urlRef.current = null;
+            resolve();
+          };
+          el.play().catch(() => resolve());
+        });
+      }
+      after();
     } catch {
-      clearTimeout(fastTimer);
-      if (ctrl.signal.aborted && !timedOut) return;
+      if (ctrl.signal.aborted) return;
       speakWithBrowserVoice({ text: clean, lang, rate: voiceSpeed, volume: voiceVolume, onEnd: after, onError: after });
     }
   }

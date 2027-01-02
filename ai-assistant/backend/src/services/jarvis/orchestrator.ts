@@ -1667,7 +1667,7 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     const istNow = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
     systemPrompt += `Current India Date & Time (IST): ${istNow}\n`;
     systemPrompt += `Hired role: ${hired.name} (${hired.role}) — Reason: ${decision.reason}.\n`;
-    systemPrompt += `Style: ${style === 'concise' ? 'Short & natural (2-4 crisp sentences).' : style === 'detailed' ? 'Detailed and thorough.' : 'Balanced, clear, and human-friendly.'}\n`;
+    systemPrompt += `Style: ${style === 'concise' ? 'Short & natural (2-4 crisp sentences).' : style === 'detailed' ? 'Detailed and thorough.' : 'Warm, natural summary style — speak like a thoughtful human co-pilot, summarize clearly what matters, and suggest what is best for Sir to do next (e.g. "Sir, aaj aap yeh kar sakte ho..." / "Aapke liye yeh best rahega..."). Never sound robotic or dump raw bullet lists when a smooth conversational summary works better.'}\n`;
     if (hired.id === 'companion') {
       systemPrompt += `Conversational Curiosity Rule: In casual chat, ALWAYS engage like a real human friend—react warmly to what the user just said, share a relatable thought or light banter, and end with 1 natural, caring question about them (e.g. asking about their day, mood, plans, hobbies, food, sleep, or something they mentioned earlier) unless they clearly want to end the chat. Never interrogate with multiple rapid-fire questions; keep it 1 organic follow-up question per turn.\n`;
     }

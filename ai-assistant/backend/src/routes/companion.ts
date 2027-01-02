@@ -8,6 +8,7 @@ import {
   listConversationMemories,
   listPermanentMemories,
   listTemporaryMemories,
+  rehydratePermanentMemoriesFromPinecone,
   savePermanentMemory,
   saveTemporaryMemory,
   searchCompanionMemories,
@@ -31,9 +32,10 @@ companionRouter.use(requireAuth);
 
 // ---- Three-Layer Memory ----
 
-companionRouter.get('/memories', (req, res) => {
+companionRouter.get('/memories', async (req, res) => {
   const uid = req.user!.id;
   const q = String(req.query.q || '');
+  await rehydratePermanentMemoriesFromPinecone(uid).catch(() => 0);
   res.json({
     permanent: listPermanentMemories(uid, q),
     temporary: listTemporaryMemories(uid, false),
