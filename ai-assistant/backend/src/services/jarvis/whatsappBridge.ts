@@ -805,7 +805,7 @@ export async function connectWhatsApp(
     try {
       if (isRecentAppend) {
         const ts = parseMessageTimestampSec(msg?.messageTimestamp);
-        if (!ts || nowSec - ts > 90) return;
+        if (!ts || nowSec - ts > 300) return;
       }
       const jid = String(msg?.key?.remoteJid || '');
       const altJid = String(msg?.key?.remoteJidAlt || '');
@@ -904,7 +904,9 @@ export async function connectWhatsApp(
       const ownerFirstName = String(ownerRow?.display_name || 'Boss').trim().split(/\s+/)[0] || 'Boss';
       const suggestedReply = isUrgent
         ? `Maine aapka urgent message turant ${ownerFirstName} tak pahuncha diya hai (alert ring bhej di hai). Wo abhi aapse baat karte hain!`
-        : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext);
+        : await draftReplyForIncoming(userId, jid, senderName, text, details.statusContext).catch(() =>
+            buildInstantFallbackReply(senderName, text, getUserLiveAvailability(userId), ownerFirstName)
+          );
       const settings = db.prepare('SELECT whatsapp_auto_reply FROM jarvis_settings WHERE user_id = ?').get(userId) as { whatsapp_auto_reply?: number } | undefined;
       const autoReply = settings ? Boolean(settings.whatsapp_auto_reply) : true;
       console.log(`[WA Incoming] user=${userId} from=${senderName} (${displayPhone}) jid=${jid} altJid=${altJid} autoReply=${autoReply} status=${session.status}`);
