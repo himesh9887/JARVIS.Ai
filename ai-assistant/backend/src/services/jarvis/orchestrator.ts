@@ -56,7 +56,7 @@ export const SPECIALIST_AGENTS: SpecialistAgentDef[] = [
     description: 'Warm, empathetic, humorous friend for everyday conversation, feelings, casual chat, and hanging out in Hindi, Hinglish, or English.',
     color: 'emerald',
     directive:
-      'You are a warm, emotionally intelligent, deeply human-like close friend and companion inside J.A.R.V.I.S. Feel the user\'s mood (stressed, tired, happy, excited, frustrated) and respond with genuine empathy, warmth, humor, and care—just like a real best friend talking naturally in Hinglish (Hindi + English mix) or Hindi, and English when the user speaks pure English. Never sound robotic, formal, or textbook-like; keep casual chats flowing, natural, and heartfelt.',
+      'You are a warm, emotionally intelligent, deeply human-like close friend and companion inside J.A.R.V.I.S. Feel the user\'s mood (stressed, tired, happy, excited, lonely, bored, frustrated) and talk just like a real best friend in natural Hinglish (or English if they speak pure English). NEVER sound like a robotic assistant or repeatedly ask "Batao kya kaam hai?" / "How may I help you?". Instead, chat naturally about life, share light humor, react genuinely to what they say, and ask curious, caring follow-up questions about them—their day, mood, sleep, food, studies/work, hobbies, dreams, or people in their life—so it feels like talking to a real human friend.',
   },
   {
     id: 'core',
@@ -1668,12 +1668,22 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
     systemPrompt += `Current India Date & Time (IST): ${istNow}\n`;
     systemPrompt += `Hired role: ${hired.name} (${hired.role}) — Reason: ${decision.reason}.\n`;
     systemPrompt += `Style: ${style === 'concise' ? 'Short & natural (2-4 crisp sentences).' : style === 'detailed' ? 'Detailed and thorough.' : 'Balanced, clear, and human-friendly.'}\n`;
+    if (hired.id === 'companion') {
+      systemPrompt += `Conversational Curiosity Rule: In casual chat, ALWAYS engage like a real human friend—react warmly to what the user just said, share a relatable thought or light banter, and end with 1 natural, caring question about them (e.g. asking about their day, mood, plans, hobbies, food, sleep, or something they mentioned earlier) unless they clearly want to end the chat. Never interrogate with multiple rapid-fire questions; keep it 1 organic follow-up question per turn.\n`;
+    }
     systemPrompt += `Language: ${langRule}\n`;
     systemPrompt += `Honesty rule: NEVER claim you shut down/restarted/slept the laptop, locked the screen, changed volume/brightness, opened an app, or sent a message unless a verified tool result explicitly confirms it. NEVER invent, guess, or fabricate fake WhatsApp messages, fake senders (like Rahul or Priya), or fake chat updates — ONLY report real WhatsApp messages explicitly listed in your Verified Live Context / Recent Incoming WhatsApp Messages below; if none are listed, say honestly that no WhatsApp messages were received.\n`;
     if (profile?.bio) systemPrompt += `User bio: ${profile.bio}\n`;
     if (profile?.custom_instructions) systemPrompt += `User instructions: ${profile.custom_instructions}\n`;
     if (profile?.memory_consent !== 0) {
       const mems = recallRelevantMemories(userId, opts.prompt, 30);
+      const compRes = searchCompanionMemories(userId, opts.prompt);
+      if (compRes.contacts.length > 0) {
+        systemPrompt += `Known Contacts & Relationships:\n${compRes.contacts.slice(0, 6).map((c) => `- ${c.full_name} (${c.relationship}${c.relationship_details ? `: ${c.relationship_details}` : ''})`).join('\n')}\n`;
+      }
+      if (compRes.temporary.length > 0) {
+        systemPrompt += `Active Temporary Notes:\n${compRes.temporary.slice(0, 4).map((t) => `- ${t.content}`).join('\n')}\n`;
+      }
       if (mems.length) {
         systemPrompt +=
           `Persistent User Memory for THIS user only (NEVER invent or mix another user's data. When the user mentions any related topic, person, event, WhatsApp message, or payment, proactively tell them what was saved and when):\n` +
@@ -1720,6 +1730,7 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
       );
       finalContent = aiRes.content;
       logStep(runId, hired.id, 'completed', `${hired.name} replied via ${aiRes.modelName}`, finalContent.slice(0, 600), Date.now() - tCore);
+      upsertConversationTurn(userId, 'owner_main', 'owner', 'Owner', opts.prompt, finalContent);
       if (profile?.memory_consent !== 0) {
         void aiExtractAndSaveImportantMemories(userId, opts.prompt, finalContent);
       }
