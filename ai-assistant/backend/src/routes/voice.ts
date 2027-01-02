@@ -243,30 +243,38 @@ voiceRouter.post('/transcribe', async (req, res) => {
       }
     }
 
-    // Gemini multimodal audio transcription fallback
-    const gemResp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: 'Transcribe the spoken audio accurately in Hindi/English/Hinglish (Roman script for Hindi words). Return ONLY the transcript text, nothing else. If silence or noise, return empty string.' },
-              { inlineData: { mimeType: mime.split(';')[0], data: cleanB64 } },
-            ],
-          }],
-        }),
-        signal: AbortSignal.timeout(20000),
+    // Gemini multimodal audio transcription fallback (tries configured & fallback models)
+    const gemModels = [env.geminiModel || 'gemini-2.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.0-flash'];
+    let lastGemErr = 'Gemini STT failed';
+    for (const model of new Set(gemModels)) {
+      const gemResp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': env.geminiApiKey,
+          },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: 'Transcribe the spoken audio accurately in Hindi/English/Hinglish (Roman script for Hindi words). Return ONLY the transcript text, nothing else. If silence or noise, return empty string.' },
+                { inlineData: { mimeType: mime.split(';')[0] || 'audio/webm', data: cleanB64 } },
+              ],
+            }],
+          }),
+          signal: AbortSignal.timeout(20000),
+        }
+      );
+      const gemData = (await gemResp.json().catch(() => ({}))) as any;
+      if (gemResp.ok) {
+        const text = String(gemData?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+        res.json({ ok: true, provider: `gemini-stt:${model}`, text });
+        return;
       }
-    );
-    const gemData = (await gemResp.json()) as any;
-    if (!gemResp.ok) {
-      res.status(502).json({ error: gemData?.error?.message || `Gemini STT HTTP ${gemResp.status}` });
-      return;
+      lastGemErr = gemData?.error?.message || `Gemini STT HTTP ${gemResp.status}`;
     }
-    const text = String(gemData?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
-    res.json({ ok: true, provider: 'gemini-stt', text });
+    res.status(502).json({ error: lastGemErr });
   } catch (e: any) {
     res.status(502).json({ error: e?.message || 'Speech transcription failed.' });
   }

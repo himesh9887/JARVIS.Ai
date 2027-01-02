@@ -1373,18 +1373,8 @@ export async function runJarvisOrchestrator(userId: string, opts: OrchestrateOpt
 
       if (waCmd && (opts.confirmed || allowDirectWhatsApp)) {
         const isRakhiTarget = /rakhi|bhabhi/i.test(waCmd.recipient) || /राखी/.test(waCmd.recipient) || waCmd.recipient.includes('9672542182');
-        const isSisterTarget = /^(?:sister|behan|behen)(?:\s*ji)?$/i.test(waCmd.recipient.trim()) || /priyanshi/i.test(waCmd.recipient);
         let resolvedRecipient = waCmd.recipient;
-        if (isSisterTarget && !waCmd.recipient.includes('@')) {
-          const sisContact = db.prepare(
-            "SELECT jid FROM jarvis_whatsapp_contacts WHERE user_id = ? AND (lower(name) LIKE '%priyanshi%' OR lower(name) LIKE '%sister%') LIMIT 1"
-          ).get(userId) as { jid?: string } | undefined;
-          const sisInbox = !sisContact?.jid
-            ? (db.prepare("SELECT sender_jid AS jid FROM jarvis_whatsapp_inbox WHERE user_id = ? AND (lower(sender_name) LIKE '%priyanshi%' OR lower(sender_name) LIKE '%sister%') ORDER BY created_at DESC LIMIT 1").get(userId) as { jid?: string } | undefined)
-            : undefined;
-          resolvedRecipient = sisContact?.jid || sisInbox?.jid || 'Priyanshi Tiwari';
-        }
-        if (!isRakhiTarget && !isSisterTarget && !waCmd.recipient.includes('@') && !/^\d{10,15}$/.test(waCmd.recipient.replace(/[^\d]/g, ''))) {
+        if (!isRakhiTarget && !waCmd.recipient.includes('@') && !/^\d{10,15}$/.test(waCmd.recipient.replace(/[^\d]/g, ''))) {
           const relMatches = findContactsByNameOrRelation(userId, waCmd.recipient);
           if (relMatches.length > 1) {
             const choices = relMatches.map((c, i) => `${i + 1}. **${c.full_name}** (${c.relationship}${c.phone ? ` · +${c.phone}` : ''})`).join('\n');

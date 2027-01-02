@@ -131,7 +131,7 @@ export default function JarvisDashboard({
   const recRef = useRef<any>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const mediaRecAbortedRef = useRef(false);
-  const useMediaRecorderFallbackRef = useRef(false);
+  const srNetworkRetriesRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const urlRef = useRef<string | null>(null);
@@ -970,7 +970,7 @@ export default function JarvisDashboard({
     mediaRecAbortedRef.current = false;
     onListeningChange?.(true);
     setPhase('listening');
-    setPartialText('Listening (Voice Recorder)...');
+    setPartialText('Listening... boliye');
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1080,10 +1080,6 @@ export default function JarvisDashboard({
   }
 
   function startListening() {
-    if (useMediaRecorderFallbackRef.current) {
-      void startMediaRecorderFallback();
-      return;
-    }
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
       void startMediaRecorderFallback();
@@ -1121,6 +1117,10 @@ export default function JarvisDashboard({
       latestTranscript = toHinglish(`${finalStr}${interim}`.replace(/\s+/g, ' ').trim());
       setPartialText(latestTranscript);
       setAudioLevel(0.75);
+      if (latestTranscript) {
+        srNetworkRetriesRef.current = 0;
+        setInput(latestTranscript);
+      }
     };
     rec.onerror = (e: any) => {
       errorCode = String(e?.error || '');
@@ -1132,9 +1132,14 @@ export default function JarvisDashboard({
         setNotice('Microphone permission blocked — browser address bar me Mic allow karein.');
         setPhase('standby');
       } else if (errorCode === 'network' || errorCode === 'language-not-supported') {
-        useMediaRecorderFallbackRef.current = true;
         killRecognition();
-        void startMediaRecorderFallback();
+        if (errorCode === 'network' && srNetworkRetriesRef.current < 1) {
+          srNetworkRetriesRef.current += 1;
+          setTimeout(() => startListening(), 250);
+        } else {
+          srNetworkRetriesRef.current = 0;
+          void startMediaRecorderFallback();
+        }
       } else if (errorCode !== 'no-speech' && errorCode !== 'aborted') {
         onListeningChange?.(false);
         setNotice(`Microphone: ${errorCode}`);
