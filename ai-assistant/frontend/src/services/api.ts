@@ -357,9 +357,11 @@ export const api = {
     const form = new FormData();
     form.append('name', name);
     form.append('file', file);
+    const tok = getStoredToken();
     const resp = await fetch(`${API_BASE}/api/video-studio/projects/import`, {
       method: 'POST',
       credentials: 'include',
+      headers: tok ? { 'x-session-token': tok } : undefined,
       body: form,
     });
     const data = await resp.json().catch(() => ({}));
@@ -369,9 +371,11 @@ export const api = {
   videoStudioUploadReference: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
+    const tok = getStoredToken();
     const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/reference`, {
       method: 'POST',
       credentials: 'include',
+      headers: tok ? { 'x-session-token': tok } : undefined,
       body: form,
     });
     const data = await resp.json().catch(() => ({}));
@@ -381,9 +385,11 @@ export const api = {
   videoStudioUploadAudio: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
+    const tok = getStoredToken();
     const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/audio`, {
       method: 'POST',
       credentials: 'include',
+      headers: tok ? { 'x-session-token': tok } : undefined,
       body: form,
     });
     const data = await resp.json().catch(() => ({}));
@@ -395,9 +401,11 @@ export const api = {
   videoStudioUploadBroll: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
+    const tok = getStoredToken();
     const resp = await fetch(`${API_BASE}/api/video-studio/projects/${encodeURIComponent(id)}/broll`, {
       method: 'POST',
       credentials: 'include',
+      headers: tok ? { 'x-session-token': tok } : undefined,
       body: form,
     });
     const data = await resp.json().catch(() => ({}));
@@ -526,10 +534,13 @@ export async function streamChat(
   handlers: StreamHandlers,
   signal?: AbortSignal
 ): Promise<void> {
-  const resp = await fetch('/api/chat/stream', {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const storedToken = getStoredToken();
+  if (storedToken) headers['x-session-token'] = storedToken;
+  const resp = await fetch(`${API_BASE}/api/chat/stream`, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(payload),
     signal,
   });
