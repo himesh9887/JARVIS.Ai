@@ -215,8 +215,8 @@ voiceRouter.post('/transcribe', async (req, res) => {
     return;
   }
   try {
-    const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
-    const mime = String(req.body?.mimeType || 'audio/webm');
+    const cleanB64 = audioBase64.replace(/^data:.*?;base64,/i, '').trim();
+    const mime = String(req.body?.mimeType || 'audio/webm').split(';')[0].trim();
 
     if (env.openaiApiKey) {
       const buf = Buffer.from(cleanB64, 'base64');

@@ -1041,13 +1041,15 @@ export default function JarvisDashboard({
         setPhase('processing');
         try {
           const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-          const b64 = await new Promise<string>((resolve, reject) => {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result || ''));
             reader.onerror = () => reject(new Error('Failed to read audio'));
             reader.readAsDataURL(blob);
           });
-          const tr = await api.voiceTranscribe(b64, blob.type || 'audio/webm', lang === 'en' ? 'en' : 'hi');
+          const pureB64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim();
+          const tr = await api.voiceTranscribe(pureB64, cleanMime, lang === 'en' ? 'en' : 'hi');
           const spoken = toHinglish(String(tr?.text || '').trim());
           if (spoken) {
             onListeningChange?.(false);
